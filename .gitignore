@@ -12,6 +12,8 @@
 
 # testing
 /coverage
+/test-results
+/playwright-report
 
 # next.js
 /.next/
@@ -19,6 +21,9 @@
 
 # production
 /build
+/dist
+/src/generated/prisma
+
 
 # misc
 .DS_Store
@@ -32,6 +37,13 @@ yarn-error.log*
 
 # env files (can opt-in for committing if needed)
 .env*
+!.env.example
+!.env.production.example
+/deploy/.env
+/deploy/.local-settings.json
+/deploy/*.tar.gz
+*.tar.gz
+/prisma/*.tmp.ts
 
 # vercel
 .vercel

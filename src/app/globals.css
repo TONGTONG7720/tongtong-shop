@@ -1,26 +1,249 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:is(.dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --primary: #d97757;
+  --accent: #10a37f;
+  --background: #f8f7f4;
+  --foreground: #09090b;
+  --card: #ffffff;
+  --card-foreground: #09090b;
+  --muted: #eeece6;
+  --muted-foreground: #52525b;
+  --border: rgba(9, 9, 11, 0.1);
+  --surface-elevated: rgba(255, 255, 255, 0.88);
+  --grid-color: rgba(9, 9, 11, 0.05);
+}
+
+.dark {
+  --background: #05060a;
+  --foreground: #f4f4f6;
+  --card: #0c0e15;
+  --card-foreground: #f4f4f6;
+  --muted: #141722;
+  --muted-foreground: #969ba8;
+  --border: rgba(255, 255, 255, 0.085);
+  --surface-elevated: rgba(15, 18, 28, 0.72);
+  --grid-color: rgba(255, 255, 255, 0.045);
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-accent: var(--accent);
+  --font-sans: var(--font-latin), var(--font-cjk), "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --font-mono: var(--font-mono-code), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scroll-behavior: smooth;
 }
 
 body {
-  background: var(--background);
+  background-color: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  overflow-x: clip;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Architectural fine grid */
+.bg-tech-grid {
+  background-image:
+    linear-gradient(to right, var(--grid-color) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-color) 1px, transparent 1px);
+  background-size: 44px 44px;
+}
+
+.bg-tech-dots {
+  background-image: radial-gradient(var(--grid-color) 1.25px, transparent 1.25px);
+  background-size: 24px 24px;
+}
+
+/* Specular glass card */
+.glass-panel {
+  background: var(--surface-elevated);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 18px 44px -22px rgba(0, 0, 0, 0.55);
+}
+
+:root:not(.dark) .glass-panel {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 12px 32px -18px rgba(20, 20, 24, 0.12);
+}
+
+/* Metallic brand gradient headline */
+.text-gradient-brand {
+  background: linear-gradient(125deg, #f3a683 0%, #d97757 38%, #10a37f 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Keyframes */
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-10px) rotate(2.5deg);
+  }
+}
+
+@keyframes auroraDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(28px, -18px, 0) scale(1.09);
+    opacity: 0.72;
+  }
+}
+
+@keyframes marqueeScroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes shimmerSweep {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+@keyframes brandShine {
+  0% {
+    background-position: 100% 50%;
+  }
+  65%,
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes haloSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.brand-shine-text {
+  display: inline-block;
+  background-image: linear-gradient(
+    110deg,
+    #111114 0%,
+    #111114 41%,
+    #d97757 47%,
+    #f6c194 50%,
+    #10a37f 53%,
+    #111114 59%,
+    #111114 100%
+  );
+  background-size: 320% 100%;
+  background-position: 100% 50%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: brandShine 4.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.dark .brand-shine-text {
+  background-image: linear-gradient(
+    110deg,
+    #f5f5f7 0%,
+    #f5f5f7 41%,
+    #f4a582 47%,
+    #ffffff 50%,
+    #34d399 53%,
+    #f5f5f7 59%,
+    #f5f5f7 100%
+  );
+}
+
+.animate-halo-spin {
+  animation: haloSpin 6s linear infinite;
+}
+
+.animate-float-slow {
+  animation: floatSlow 6.5s ease-in-out infinite;
+}
+
+.animate-aurora {
+  animation: auroraDrift 11s ease-in-out infinite;
+}
+
+.animate-marquee {
+  display: flex;
+  width: max-content;
+  animation: marqueeScroll 32s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+.btn-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+  transform: translateX(-120%) skewX(-18deg);
+  pointer-events: none;
+}
+
+.btn-shimmer:hover::after {
+  animation: shimmerSweep 0.85s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-slow,
+  .animate-aurora,
+  .animate-marquee,
+  .animate-halo-spin,
+  .brand-shine-text,
+  .btn-shimmer::after {
+    animation: none !important;
+  }
+
+  .brand-shine-text {
+    background-position: 50% 50% !important;
+  }
 }

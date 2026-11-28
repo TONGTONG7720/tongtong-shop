@@ -1,0 +1,113 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ai_shop
+      MYSQL_USER: aishop
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    command: >-
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --performance-schema=OFF
+      --innodb-buffer-pool-size=128M
+      --max-connections=100
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  new-api:
+    image: calciumion/new-api:latest
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      SQL_DSN: "aishop:${MYSQL_PASSWORD}@tcp(mysql:3306)/newapi?charset=utf8mb4&parseTime=True&loc=Local"
+      REDIS_CONN_STRING: "redis://redis:6379"
+      SESSION_SECRET: ${NEWAPI_SESSION_SECRET}
+      TZ: Asia/Shanghai
+    volumes:
+      - newapi_logs:/app/logs
+
+  app:
+    image: ai-shop:latest
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "mysql://aishop:${MYSQL_PASSWORD}@mysql:3306/ai_shop"
+      REDIS_URL: "redis://redis:6379"
+      APP_URL: "https://${DOMAIN}"
+      SESSION_SECRET: ${SESSION_SECRET}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+
+  worker:
+    image: ai-shop:latest
+    pull_policy: never
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      app:
+        condition: service_started
+    command: ["node", "dist/worker.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "mysql://aishop:${MYSQL_PASSWORD}@mysql:3306/ai_shop"
+      REDIS_URL: "redis://redis:6379"
+      APP_URL: "https://${DOMAIN}"
+      SESSION_SECRET: ${SESSION_SECRET}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+      - new-api
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+      API_DOMAIN: ${API_DOMAIN:-api.${DOMAIN}}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  mysql_data:
+  redis_data:
+  newapi_logs:
+  caddy_data:
+  caddy_config:

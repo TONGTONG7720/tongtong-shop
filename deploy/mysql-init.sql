@@ -1,0 +1,5 @@
+CREATE DATABASE IF NOT EXISTS `ai_shop` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS `newapi` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+GRANT ALL PRIVILEGES ON `ai_shop`.* TO 'aishop'@'%';
+GRANT ALL PRIVILEGES ON `newapi`.* TO 'aishop'@'%';
+FLUSH PRIVILEGES;

@@ -1,0 +1,938 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+/// 账号权限角色枚举
+enum Role {
+  /// 普通注册会员
+  USER
+  /// 客服/运营员工（仅限处理订单与售后工单）
+  STAFF
+  /// 超级管理员（全站权限）
+  ADMIN
+}
+
+/// 用户账号启用状态枚举
+enum UserStatus {
+  /// 正常启用
+  ACTIVE
+  /// 已封禁
+  BANNED
+}
+
+/// 邮箱验证码业务用途枚举
+enum EmailCodePurpose {
+  /// 注册新账号验证
+  REGISTER
+  /// 忘记密码重置验证
+  RESET_PASSWORD
+}
+
+/// 商品履约发货类型枚举
+enum DeliveryType {
+  /// 卡密库存自动秒发
+  CARD
+  /// 客服/管理员手工代充处理
+  MANUAL
+  /// 共享拼车母号自动分配席位
+  SHARED
+  /// 对接 New-API 自动生成兑换码
+  NEWAPI
+}
+
+/// 通用上下架/启用状态枚举
+enum EntityStatus {
+  /// 启用 / 上架中
+  ACTIVE
+  /// 停用 / 已下架
+  INACTIVE
+}
+
+/// 卡密库存生命周期状态枚举
+enum CardKeyStatus {
+  /// 空闲可售
+  AVAILABLE
+  /// 下单未付款锁定占用中
+  LOCKED
+  /// 已付款完成售出
+  SOLD
+}
+
+/// 共享拼车席位生命周期状态枚举
+enum SeatStatus {
+  /// 待激活
+  PENDING
+  /// 生效使用中
+  ACTIVE
+  /// 已到期失效
+  EXPIRED
+  /// 已释放回收空位
+  RELEASED
+}
+
+/// 交易订单状态枚举
+enum OrderStatus {
+  /// 待支付
+  PENDING
+  /// 已支付待履约
+  PAID
+  /// 履约发货处理中
+  PROCESSING
+  /// 已完成发货
+  COMPLETED
+  /// 发货失败
+  FAILED
+  /// 已全额退款
+  REFUNDED
+  /// 已手动取消
+  CANCELLED
+  /// 支付超时自动关闭
+  EXPIRED
+}
+
+/// 推广返佣结算状态枚举
+enum CommissionStatus {
+  /// 冻结观察期（防退款）
+  FROZEN
+  /// 已解冻入账可提现
+  AVAILABLE
+  /// 订单退款已冲正作废
+  CANCELLED
+}
+
+/// 代理提现审核状态枚举
+enum WithdrawalStatus {
+  /// 待管理员审核
+  PENDING
+  /// 已打款完成
+  PAID
+  /// 已驳回并退还佣金余额
+  REJECTED
+}
+
+/// 优惠券抵扣方式枚举
+enum CouponType {
+  /// 百分比折扣（如 10 表示 9 折）
+  PERCENT
+  /// 固定金额满减（单位：元）
+  FIXED
+}
+
+/// 售后工单状态枚举
+enum TicketStatus {
+  /// 待客服受理
+  OPEN
+  /// 客服/用户交互回复中
+  REPLIED
+  /// 已结单关闭
+  CLOSED
+}
+
+/// 工单消息发送人身份枚举
+enum AuthorType {
+  /// 买家会员或游客
+  USER
+  /// 客服员工
+  STAFF
+  /// 超级管理员
+  ADMIN
+}
+
+/// 帮助中心文章分类枚举
+enum ArticleType {
+  /// 常见问题问答
+  FAQ
+  /// 环境接入详细教程
+  TUTORIAL
+}
+
+/// 用户与推广代理表（注册会员、客服、超级管理员及返佣余额）
+model User {
+  /// 用户唯一 ID（cuid）
+  id                   String     @id @default(cuid())
+  /// 登录邮箱（唯一，全站账号标识）
+  email                String     @unique
+  /// bcrypt 加盐加密后的登录密码哈希
+  passwordHash         String
+  /// 用户展示昵称（显示在导航栏与工单界面）
+  nickname             String?
+  /// 账号角色（USER 普通会员 / STAFF 客服员工 / ADMIN 超级管理员）
+  role                 Role       @default(USER)
+  /// 账号状态（ACTIVE 正常 / BANNED 封禁）
+  status               UserStatus @default(ACTIVE)
+  /// 邮箱是否已通过验证码验证（0 未验证 / 1 已验证）
+  emailVerified        Boolean    @default(false)
+  /// 用户专属推广邀请码（唯一，用于 ?aff= 归因）
+  affCode              String     @unique
+  /// 推荐人/上级代理用户 ID（关联 User.id）
+  referrerId           String?
+  /// 推荐人/上级代理关联对象
+  referrer             User?      @relation("UserReferrer", fields: [referrerId], references: [id], onDelete: SetNull)
+  /// 该用户邀请注册的所有下级用户列表
+  referrals            User[]     @relation("UserReferrer")
+  /// 代理专属自定义返佣比例（如 0.1500 表示 15%，为空则走系统默认）
+  customCommissionRate Decimal?   @db.Decimal(5, 4)
+  /// 当前可提现佣金余额（元）
+  commissionBalance    Decimal    @default(0) @db.Decimal(10, 2)
+  /// 账号注册创建时间
+  createdAt            DateTime   @default(now())
+  /// 账号资料最后更新时间
+  updatedAt            DateTime   @updatedAt
+
+  /// 用户的登录会话列表
+  sessions             Session[]
+  /// 用户本人下单的所有订单列表
+  orders               Order[]         @relation("UserOrders")
+  /// 作为代理推广归因产生的订单列表
+  agentOrders          Order[]         @relation("AgentOrders")
+  /// 代理推广产生的佣金明细列表
+  commissions          Commission[]
+  /// 代理佣金余额账变流水列表
+  commissionLogs       CommissionLog[]
+  /// 代理发起的提现申请列表
+  withdrawals          Withdrawal[]    @relation("UserWithdrawals")
+  /// 管理员审核处理过的提现记录列表
+  processedWithdrawals Withdrawal[]    @relation("ProcessedWithdrawals")
+  /// 用户持有的共享拼车席位列表
+  sharedSeats          SharedSeat[]
+  /// 用户提交的售后工单列表
+  tickets              Ticket[]
+  /// 该用户作为管理员/客服的后台操作审计日志
+  adminLogs            AdminLog[]
+}
+
+/// 用户登录会话表（存储登录态 Token 哈希与过期时间）
+model Session {
+  /// 会话记录唯一 ID
+  id        String   @id @default(cuid())
+  /// 登录凭证 Cookie 的 SHA-256 哈希值（唯一）
+  tokenHash String   @unique
+  /// 所属用户 ID（关联 User.id）
+  userId    String
+  /// 所属用户关联对象
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 会话过期失效时间
+  expiresAt DateTime
+  /// 会话登录创建时间
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/// 邮箱验证码记录表（注册账号与找回密码验证码哈希）
+model EmailCode {
+  /// 验证码记录唯一 ID
+  id        String           @id @default(cuid())
+  /// 接收验证码的邮箱地址
+  email     String
+  /// 6 位邮箱验证码的加盐 SHA-256 哈希
+  codeHash  String
+  /// 验证码用途（REGISTER 注册 / RESET_PASSWORD 找回密码）
+  purpose   EmailCodePurpose
+  /// 验证码过期失效时间
+  expiresAt DateTime
+  /// 验证码核销使用时间（未使用为 NULL）
+  usedAt    DateTime?
+  /// 验证码发送创建时间
+  createdAt DateTime         @default(now())
+
+  @@index([email, purpose])
+}
+
+/// 商品分类表（前台导航与商品归属分类，中英双语）
+model Category {
+  /// 商品分类唯一 ID
+  id        String    @id @default(cuid())
+  /// 分类中文名称
+  name      String
+  /// 分类英文名称
+  nameEn    String
+  /// 分类图标标识或链接
+  icon      String?
+  /// 排序权重（数值越小越靠前）
+  sort      Int       @default(0)
+  /// 分类创建时间
+  createdAt DateTime  @default(now())
+  /// 分类更新时间
+  updatedAt DateTime  @updatedAt
+  /// 该分类下的商品列表
+  products  Product[]
+}
+
+/// 商品主表（AI 会员、拼车席位、官方代充、New-API 算力等商品定义）
+model Product {
+  /// 商品唯一 ID
+  id             String       @id @default(cuid())
+  /// 所属分类 ID（关联 Category.id）
+  categoryId     String
+  /// 所属分类关联对象
+  category       Category     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  /// 商品 URL 唯一标识（如 chatgpt-plus-code）
+  slug           String       @unique
+  /// 商品中文名称
+  name           String
+  /// 商品英文名称
+  nameEn         String
+  /// 所属 AI 品牌分组（如 openai / anthropic / proxy / other）
+  brand          String       @default("other")
+  /// 商品中文详情描述
+  description    String       @db.Text
+  /// 商品英文详情描述
+  descriptionEn  String       @db.Text
+  /// 商品使用与兑换教程（Markdown 文本）
+  tutorial       String?      @db.Text
+  /// 发货履约类型（CARD 卡密 / MANUAL 代充 / SHARED 拼车 / NEWAPI 额度）
+  deliveryType   DeliveryType
+  /// 商品专属返佣比例（为空则使用代理专属比例或系统默认比例）
+  commissionRate Decimal?     @db.Decimal(5, 4)
+  /// 下单自定义表单字段定义（JSON 数组，供代充等模式采集账号信息）
+  formFields     Json?
+  /// 上游供应商对接标识（如 newapi / manual）
+  supplierKey    String?
+  /// 上游供应商接口配置参数（JSON）
+  supplierConfig Json?
+  /// 是否强制要求登录后才能下单（0 允许游客 / 1 需登录）
+  requireLogin   Boolean      @default(false)
+  /// 商品上下架状态（ACTIVE 上架中 / INACTIVE 已下架）
+  status         EntityStatus @default(ACTIVE)
+  /// 排序权重（数值越小越靠前）
+  sort           Int          @default(0)
+  /// 商品创建时间
+  createdAt      DateTime     @default(now())
+  /// 商品最后更新时间
+  updatedAt      DateTime     @updatedAt
+
+  /// 该商品下的规格价格列表
+  skus           Sku[]
+  /// 该商品关联的共享母号池列表（仅 SHARED 类型使用）
+  sharedAccounts SharedAccount[]
+
+  @@index([categoryId, status])
+}
+
+/// 商品规格价格表（各时长/面额规格、售价、划线价、购买限额）
+model Sku {
+  /// 商品规格 SKU 唯一 ID
+  id            String       @id @default(cuid())
+  /// 所属商品 ID（关联 Product.id）
+  productId     String
+  /// 所属商品关联对象
+  product       Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  /// 规格中文名称（如 1 个月标准版）
+  name          String
+  /// 规格英文名称
+  nameEn        String
+  /// 当前实际销售单价（元）
+  price         Decimal      @db.Decimal(10, 2)
+  /// 划线原价（元，用于促销对比展示）
+  originalPrice Decimal?     @db.Decimal(10, 2)
+  /// 有效天数（主要供 SHARED 拼车席位与订阅型商品计算到期日）
+  durationDays  Int?
+  /// New-API 自动发放额度数值（1 美元对应 500000 额度等）
+  newapiQuota   Int?
+  /// 单笔订单最小购买数量
+  minQty        Int          @default(1)
+  /// 单笔订单最大购买数量
+  maxQty        Int          @default(10)
+  /// 规格启用状态（ACTIVE 在售 / INACTIVE 停售）
+  status        EntityStatus @default(ACTIVE)
+  /// 规格排序权重（数值越小越靠前）
+  sort          Int          @default(0)
+  /// 规格创建时间
+  createdAt     DateTime     @default(now())
+  /// 规格最后更新时间
+  updatedAt     DateTime     @updatedAt
+
+  /// 关联该规格的卡密库存列表
+  cardKeys     CardKey[]
+  /// 购买该规格的订单列表
+  orders       Order[]
+  /// 该规格绑定的多店铺货源比价映射列表
+  supplierMaps SkuSupplierMap[]
+
+  @@index([productId, status])
+}
+
+/// 卡密库存池表（自动发卡模式的兑换码/密钥库存与锁定售出状态）
+model CardKey {
+  /// 卡密库存唯一 ID
+  id          String        @id @default(cuid())
+  /// 所属规格 SKU ID（关联 Sku.id）
+  skuId       String
+  /// 所属规格 SKU 关联对象
+  sku         Sku           @relation(fields: [skuId], references: [id], onDelete: Cascade)
+  /// 卡密兑换码或密钥明文内容
+  content     String        @db.Text
+  /// 卡密库存状态（AVAILABLE 可售 / LOCKED 待支付锁定中 / SOLD 已售出）
+  status      CardKeyStatus @default(AVAILABLE)
+  /// 关联占用的订单 ID（关联 Order.id）
+  orderId     String?
+  /// 关联订单对象
+  order       Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// 下单锁定释放截止时间（超时未付款由 Worker 自动解锁）
+  lockedUntil DateTime?
+  /// 支付成功正式售出时间
+  soldAt      DateTime?
+  /// 卡密入库时间
+  createdAt   DateTime      @default(now())
+
+  @@index([skuId, status])
+  @@index([orderId])
+}
+
+/// 共享账号母号池表（ChatGPT Team 等拼车母号账密与最大席位数）
+model SharedAccount {
+  /// 共享母号唯一 ID
+  id           String       @id @default(cuid())
+  /// 所属拼车商品 ID（关联 Product.id）
+  productId    String
+  /// 所属商品关联对象
+  product      Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  /// 共享母号登录账号/邮箱
+  username     String
+  /// 共享母号当前登录密码（管理员一键换密后自动同步前台）
+  password     String
+  /// 共享号补充使用说明（如团队空间名称、2FA 说明）
+  extraInfo    String?      @db.Text
+  /// 该母号允许分配的最大拼车席位数
+  maxSeats     Int          @default(5)
+  /// 母号订阅总体到期时间
+  expiresAt    DateTime
+  /// 母号池启用状态（ACTIVE 启用分配 / INACTIVE 停用）
+  status       EntityStatus @default(ACTIVE)
+  /// 母号即将到期告警通知是否已发送（0 未发送 / 1 已发送）
+  reminderSent Boolean      @default(false)
+  /// 母号录入创建时间
+  createdAt    DateTime     @default(now())
+  /// 母号信息（含同步改密）最后更新时间
+  updatedAt    DateTime     @updatedAt
+
+  /// 该母号下已分配的拼车子席位列表
+  seats SharedSeat[]
+
+  @@index([productId, status])
+}
+
+/// 共享拼车席位分配表（用户购买的拼车子席位、有效期与到期提醒状态）
+model SharedSeat {
+  /// 拼车子席位唯一 ID
+  id         String        @id @default(cuid())
+  /// 所属共享母号 ID（关联 SharedAccount.id）
+  accountId  String
+  /// 所属共享母号关联对象
+  account    SharedAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  /// 来源订单 ID（关联 Order.id）
+  orderId    String
+  /// 来源订单关联对象
+  order      Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// 席位归属会员 ID（游客下单可为 NULL）
+  userId     String?
+  /// 席位归属会员关联对象
+  user       User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// 席位开始生效时间
+  startAt    DateTime?
+  /// 席位到期失效时间（续费时自动延长）
+  endAt      DateTime?
+  /// 席位状态（PENDING 待激活 / ACTIVE 生效中 / EXPIRED 已过期 / RELEASED 已释放回收）
+  status     SeatStatus    @default(PENDING)
+  /// 到期续费提醒通知发送时间
+  remindedAt DateTime?
+  /// 席位分配创建时间
+  createdAt  DateTime      @default(now())
+  /// 席位最后更新时间
+  updatedAt  DateTime      @updatedAt
+
+  @@index([accountId, status])
+  @@index([orderId])
+  @@index([userId, status])
+}
+
+/// 交易订单主表（会员/游客下单、履约发货内容、代充表单、代理归属与状态）
+model Order {
+  /// 订单内部唯一 ID（cuid）
+  id                String       @id @default(cuid())
+  /// 对外展示与查单用订单号（唯一，如时间戳+随机数）
+  orderNo           String       @unique
+  /// 下单会员 ID（游客免登录下单时为 NULL）
+  userId            String?
+  /// 下单会员关联对象
+  user              User?        @relation("UserOrders", fields: [userId], references: [id], onDelete: SetNull)
+  /// 游客查单与接收发货邮件的联系邮箱
+  guestEmail        String?
+  /// 游客查单密码哈希（选填，用于保护匿名订单详情）
+  queryPasswordHash String?
+  /// 购买的规格 SKU ID（关联 Sku.id）
+  skuId             String
+  /// 购买规格关联对象
+  sku               Sku          @relation(fields: [skuId], references: [id], onDelete: Restrict)
+  /// 下单时刻商品与规格快照 JSON（防止改名改价影响历史订单）
+  productSnapshot   Json
+  /// 订单履约发货模式（CARD / MANUAL / SHARED / NEWAPI）
+  deliveryType      DeliveryType
+  /// 购买数量
+  quantity          Int
+  /// 下单时商品单价（元）
+  unitPrice         Decimal      @db.Decimal(10, 2)
+  /// 优惠券抵扣金额（元）
+  discountAmount    Decimal      @default(0) @db.Decimal(10, 2)
+  /// 订单实付总金额（元）
+  totalAmount       Decimal      @db.Decimal(10, 2)
+  /// 使用的优惠券 ID（关联 Coupon.id）
+  couponId          String?
+  /// 使用的优惠券关联对象
+  coupon            Coupon?      @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  /// 支付渠道标识（如 mock / alipay / wxpay）
+  payChannel        String
+  /// 订单状态（PENDING 待支付 / PAID 已支付待发货 / PROCESSING 履约中 / COMPLETED 已完成 / FAILED 失败 / REFUNDED 已退款 / CANCELLED 已取消 / EXPIRED 已超时关闭）
+  status            OrderStatus  @default(PENDING)
+  /// 是否异常需人工介入处理（如 New-API 出码失败标记为 1）
+  needsAttention    Boolean      @default(false)
+  /// 买家提交的代充账号或表单参数 JSON
+  formData          Json?
+  /// 已发放的卡密或系统发货凭证内容
+  deliveryContent   String?      @db.Text
+  /// 管理员/客服完成人工代充后填写的执行回执或备注
+  receipt           String?      @db.Text
+  /// 推广返佣归属代理用户 ID（关联 User.id）
+  agentId           String?
+  /// 推广归属代理关联对象
+  agent             User?        @relation("AgentOrders", fields: [agentId], references: [id], onDelete: SetNull)
+  /// 若为席位续费单，关联的原拼车席位 SharedSeat.id
+  renewSeatId       String?
+  /// 上游供应商侧外部订单号
+  supplierOrderId   String?
+  /// 上游供应商实时履约状态标识
+  supplierStatus    String?
+  /// 自动履约失败后的重试次数
+  retryCount        Int          @default(0)
+  /// 未支付订单自动超时关闭截止时间
+  expiresAt         DateTime
+  /// 买家实际付款完成时间
+  paidAt            DateTime?
+  /// 订单完成发货履约时间
+  completedAt       DateTime?
+  /// 下单客户端来源 IP 地址
+  ip                String?
+  /// 后台管理员/客服内部备注（如退款原因）
+  adminNote         String?      @db.Text
+  /// 订单创建时间
+  createdAt         DateTime     @default(now())
+  /// 订单最后更新时间
+  updatedAt         DateTime     @updatedAt
+
+  /// 本订单绑定的卡密列表
+  cardKeys    CardKey[]
+  /// 本订单分配的拼车席位列表
+  sharedSeats SharedSeat[]
+  /// 本订单对应的支付回调流水记录
+  payments    Payment[]
+  /// 本订单生成的推广返佣记录
+  commission   Commission?
+  /// 本订单关联的售后工单列表
+  tickets      Ticket[]
+  /// 本订单触发的多店铺比价进货日志列表
+  upstreamLogs UpstreamOrderLog[]
+
+  @@index([status, expiresAt])
+  @@index([userId, createdAt])
+  @@index([agentId])
+}
+
+/// 支付流水记录表（订单关联的支付渠道回调流水号与实付金额）
+model Payment {
+  /// 支付流水记录唯一 ID
+  id        String   @id @default(cuid())
+  /// 关联订单 ID（关联 Order.id）
+  orderId   String
+  /// 关联订单对象
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// 支付通道标识（如 mock / alipay / wxpay）
+  channel   String
+  /// 第三方支付平台或模拟支付唯一流水号（防重复回调）
+  tradeNo   String   @unique
+  /// 本笔回调实收金额（元）
+  amount    Decimal  @db.Decimal(10, 2)
+  /// 支付流水状态（如 SUCCESS / FAILED）
+  status    String
+  /// 支付渠道回调原始报文 JSON
+  raw       Json?
+  /// 支付回调入账时间
+  createdAt DateTime @default(now())
+
+  @@index([orderId])
+}
+
+/// 推广返佣明细表（每笔推广订单产生的佣金、冻结期与解冻/冲正状态）
+model Commission {
+  /// 返佣记录唯一 ID
+  id         String           @id @default(cuid())
+  /// 获得佣金的代理用户 ID（关联 User.id）
+  agentId    String
+  /// 获得佣金的代理关联对象
+  agent      User             @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  /// 产生本笔佣金的订单 ID（唯一，每单至多一条返佣）
+  orderId    String           @unique
+  /// 产生本笔佣金的订单对象
+  order      Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// 本笔订单最终生效的返佣比例
+  rate       Decimal          @db.Decimal(5, 4)
+  /// 本笔应得佣金金额（元）
+  amount     Decimal          @db.Decimal(10, 2)
+  /// 佣金状态（FROZEN 冻结观察中 / AVAILABLE 已解冻入账 / CANCELLED 已退款冲正）
+  status     CommissionStatus @default(FROZEN)
+  /// 佣金预计自动解冻时间（由后台 Worker 到点解冻）
+  unfreezeAt DateTime
+  /// 佣金记录创建时间
+  createdAt  DateTime         @default(now())
+  /// 佣金状态最后更新时间
+  updatedAt  DateTime         @updatedAt
+
+  @@index([status, unfreezeAt])
+  @@index([agentId, status])
+}
+
+/// 佣金余额变动流水表（佣金解冻入账、提现扣减、驳回退回等账变记录）
+model CommissionLog {
+  /// 佣金流水唯一 ID
+  id           String   @id @default(cuid())
+  /// 代理用户 ID（关联 User.id）
+  userId       String
+  /// 代理用户关联对象
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 余额变动金额（元，正数为入账，负数为扣款）
+  change       Decimal  @db.Decimal(10, 2)
+  /// 本次变动后的可用佣金余额快照（元）
+  balanceAfter Decimal  @db.Decimal(10, 2)
+  /// 账变类型（如 UNFREEZE 佣金解冻 / WITHDRAW 提现冻结 / WITHDRAW_REJECT 提现驳回退回 / REFUND_CLAWBACK 订单退款冲正 / ADMIN_ADJUST 后台调账）
+  type         String
+  /// 关联业务单据 ID（如 Commission.id / Withdrawal.id / Order.id）
+  refId        String?
+  /// 账变流水发生时间
+  createdAt    DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+/// 佣金提现申请表（推广代理支付宝提现申请与后台打款/驳回审核记录）
+model Withdrawal {
+  /// 提现申请唯一 ID
+  id            String           @id @default(cuid())
+  /// 发起提现的代理用户 ID（关联 User.id）
+  userId        String
+  /// 发起提现的代理关联对象
+  user          User             @relation("UserWithdrawals", fields: [userId], references: [id], onDelete: Cascade)
+  /// 申请提现金额（元）
+  amount        Decimal          @db.Decimal(10, 2)
+  /// 收款支付宝账号（手机号或邮箱）
+  alipayAccount String
+  /// 收款支付宝账户实名姓名
+  realName      String
+  /// 提现审核状态（PENDING 待审核 / PAID 已打款完成 / REJECTED 已驳回并退回余额）
+  status        WithdrawalStatus @default(PENDING)
+  /// 审核备注或打款回执单号/驳回理由
+  adminNote     String?          @db.Text
+  /// 审核处理该笔提现的管理员 ID（关联 User.id）
+  processedById String?
+  /// 审核处理管理员关联对象
+  processedBy   User?            @relation("ProcessedWithdrawals", fields: [processedById], references: [id], onDelete: SetNull)
+  /// 提现审核处理完成时间
+  processedAt   DateTime?
+  /// 提现申请提交时间
+  createdAt     DateTime         @default(now())
+  /// 提现记录最后更新时间
+  updatedAt     DateTime         @updatedAt
+
+  @@index([userId, status])
+}
+
+/// 优惠券配置表（折扣券/满减券代码、门槛金额、可用次数与商品范围）
+model Coupon {
+  /// 优惠券唯一 ID
+  id           String       @id @default(cuid())
+  /// 优惠码字符串（唯一，如 WELCOME10）
+  code         String       @unique
+  /// 优惠类型（PERCENT 折扣券 / FIXED 固定减免券）
+  type         CouponType
+  /// 优惠数值（PERCENT 传折扣如 10 表示 10% OFF / FIXED 传直减金额元）
+  value        Decimal      @db.Decimal(10, 2)
+  /// 最低订单满减门槛金额（元，0 表示无门槛）
+  minAmount    Decimal      @default(0) @db.Decimal(10, 2)
+  /// 全站总可用次数上限（为空表示不限总次数）
+  maxUses      Int?
+  /// 累计已核销使用次数
+  usedCount    Int          @default(0)
+  /// 单个用户/邮箱限领使用次数
+  perUserLimit Int          @default(1)
+  /// 限定适用商品 ID 列表 JSON（为空表示全店通用）
+  productIds   Json?
+  /// 优惠券生效开始时间（为空表示立即生效）
+  startsAt     DateTime?
+  /// 优惠券过期结束时间（为空表示长期有效）
+  endsAt       DateTime?
+  /// 优惠券启用状态（ACTIVE 启用 / INACTIVE 停用）
+  status       EntityStatus @default(ACTIVE)
+  /// 优惠券创建时间
+  createdAt    DateTime     @default(now())
+  /// 优惠券最后更新时间
+  updatedAt    DateTime     @updatedAt
+
+  /// 使用了该优惠券的订单列表
+  orders Order[]
+}
+
+/// 售后工单主表（会员或游客提交的售后/远程协助工单与处理状态）
+model Ticket {
+  /// 售后工单唯一 ID
+  id         String          @id @default(cuid())
+  /// 提交工单的会员 ID（游客工单为 NULL）
+  userId     String?
+  /// 提交工单的会员关联对象
+  user       User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  /// 关联售后订单 ID（可为空）
+  orderId    String?
+  /// 关联售后订单对象
+  order      Order?          @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  /// 游客工单联系与通知邮箱
+  guestEmail String?
+  /// 工单问题主题/标题
+  subject    String
+  /// 工单处理状态（OPEN 待受理 / REPLIED 已回复处理中 / CLOSED 已结单关闭）
+  status     TicketStatus    @default(OPEN)
+  /// 工单提交创建时间
+  createdAt  DateTime        @default(now())
+  /// 工单最后回复更新时间
+  updatedAt  DateTime        @updatedAt
+  /// 该工单下的对话消息列表
+  messages   TicketMessage[]
+
+  @@index([userId, status])
+  @@index([orderId])
+}
+
+/// 售后工单对话消息表（工单内用户、客服、管理员往来回复内容）
+model TicketMessage {
+  /// 工单消息唯一 ID
+  id         String     @id @default(cuid())
+  /// 所属售后工单 ID（关联 Ticket.id）
+  ticketId   String
+  /// 所属售后工单对象
+  ticket     Ticket     @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  /// 发送人身份类型（USER 买家 / STAFF 客服 / ADMIN 管理员）
+  authorType AuthorType
+  /// 发送人用户 ID（游客本人回复时为 NULL）
+  authorId   String?
+  /// 消息正文内容
+  content    String     @db.Text
+  /// 消息发送时间
+  createdAt  DateTime   @default(now())
+
+  @@index([ticketId])
+}
+
+/// 系统公告表（前台公告中心展示的置顶通知、上新与维护动态）
+model Announcement {
+  /// 系统公告唯一 ID
+  id        String   @id @default(cuid())
+  /// 公告中文标题
+  title     String
+  /// 公告英文标题
+  titleEn   String
+  /// 公告中文正文内容（支持 Markdown）
+  content   String   @db.Text
+  /// 公告英文正文内容
+  contentEn String?  @db.Text
+  /// 是否置顶推荐展示（0 普通 / 1 置顶）
+  pinned    Boolean  @default(false)
+  /// 是否在前台公开发布展示（0 草稿隐藏 / 1 已发布）
+  published Boolean  @default(true)
+  /// 公告发布创建时间
+  createdAt DateTime @default(now())
+  /// 公告最后修改时间
+  updatedAt DateTime @updatedAt
+}
+
+/// 帮助中心文章表（常见问题 FAQ 与环境接入完整教程，中英双语）
+model Article {
+  /// 文章唯一 ID
+  id        String      @id @default(cuid())
+  /// 文章栏目分类（FAQ 常见问题 / TUTORIAL 接入教程）
+  type      ArticleType
+  /// 文章中文标题
+  title     String
+  /// 文章英文标题
+  titleEn   String
+  /// 文章中文正文内容（支持 Markdown）
+  content   String      @db.Text
+  /// 文章英文正文内容
+  contentEn String      @db.Text
+  /// 排序权重（数值越小越靠前）
+  sort      Int         @default(0)
+  /// 是否公开展示（0 隐藏 / 1 已发布）
+  published Boolean     @default(true)
+  /// 文章创建时间
+  createdAt DateTime    @default(now())
+  /// 文章最后更新时间
+  updatedAt DateTime    @updatedAt
+
+  @@index([type, published, sort])
+}
+
+/// 系统全局配置表（键值 JSON 存储站点信息、SMTP 邮件、模拟支付、New-API、返佣规则等）
+model Setting {
+  /// 配置项唯一 ID
+  id        String   @id @default(cuid())
+  /// 系统配置键名（唯一，如 site / smtp / mockPay / newapi / telegram / wechatWork / affiliate / security）
+  key       String   @unique
+  /// 配置内容 JSON 对象（含站点名、SMTP 发信、返佣及开关配置）
+  value     Json
+  /// 配置最后保存时间
+  updatedAt DateTime @updatedAt
+}
+
+/// 后台操作审计日志表（管理员与客服关键后台操作记录与来源 IP）
+model AdminLog {
+  /// 审计日志唯一 ID
+  id        String   @id @default(cuid())
+  /// 执行后台操作的管理员/客服用户 ID（关联 User.id）
+  userId    String
+  /// 操作人关联对象
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// 操作动作编码（如 ORDER_FULFILL / SETTINGS_UPDATE / SEAT_ROTATE）
+  action    String
+  /// 操作目标对象标识（如订单号、用户 ID 或配置 key）
+  target    String
+  /// 操作变更详情 JSON
+  detail    Json?
+  /// 操作发起人的客户端 IP 地址
+  ip        String?
+  /// 操作日志记录时间
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+/// 上游货源店铺配置表（用于无货源多店智能比价、自动扣余额进货）
+model UpstreamStore {
+  /// 上游店铺唯一 ID（cuid）
+  id                  String       @id @default(cuid())
+  /// 上游店铺名称（如：小A发卡网、B站货源分站）
+  name                String
+  /// 协议适配器类型（rainbow 彩虹发卡 / acgfaka 异次元发卡 / generic_json 通用JSON / sandbox 本地演练沙盒）
+  adapterType         String
+  /// 上游店铺基础网址（如 https://shop-a.example.com）
+  baseUrl             String
+  /// 在该上游店铺的商户 ID / 账号 ID
+  merchantId          String
+  /// 在该上游店铺的 API 对接密钥或 Token
+  apiKey              String
+  /// 协议扩展配置 JSON（自定义路径、沙盒模拟报价等）
+  extraConfig         Json?
+  /// 最近同步的上游账户预存余额（元）
+  cachedBalance       Decimal?     @db.Decimal(10, 2)
+  /// 上游余额最后同步时间
+  balanceUpdatedAt    DateTime?
+  /// 余额不足预警阈值（元，低于此值推送提醒）
+  lowBalanceThreshold Decimal      @default(50) @db.Decimal(10, 2)
+  /// 店铺启用状态（ACTIVE 启用比价 / INACTIVE 暂停接入）
+  status              EntityStatus @default(ACTIVE)
+  /// 价格完全相同时的优先级（数值越小越优先）
+  priority            Int          @default(0)
+  /// 创建时间
+  createdAt           DateTime     @default(now())
+  /// 最后更新时间
+  updatedAt           DateTime     @updatedAt
+
+  /// 该店铺关联的 SKU 货源映射列表
+  mappings  SkuSupplierMap[]
+  /// 在该店铺产生的自动进货日志列表
+  orderLogs UpstreamOrderLog[]
+}
+
+/// SKU 多店铺货源比价映射表（绑定本地 SKU 与各上游店铺商品，并设定最高成本红线）
+model SkuSupplierMap {
+  /// 映射规则唯一 ID
+  id               String       @id @default(cuid())
+  /// 本地商品规格 SKU ID（关联 Sku.id）
+  skuId            String
+  /// 本地规格关联对象
+  sku              Sku          @relation(fields: [skuId], references: [id], onDelete: Cascade)
+  /// 关联的上游店铺 ID（关联 UpstreamStore.id）
+  storeId          String
+  /// 关联上游店铺对象
+  store            UpstreamStore @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  /// 上游店铺对应的商品 ID
+  remoteProductId  String
+  /// 上游店铺可选的规格 SKU ID
+  remoteSkuId      String?
+  /// 允许自动下单的最高进货单价红线（元，防上游涨价倒挂熔断）
+  maxUnitCost      Decimal      @db.Decimal(10, 2)
+  /// 静态兜底成本参考价（元，当上游实时查价接口无单价返回时使用）
+  fallbackCost     Decimal?     @db.Decimal(10, 2)
+  /// 最近一次探测到的上游实时单价（元）
+  cachedPrice      Decimal?     @db.Decimal(10, 2)
+  /// 最近一次探测到的上游剩余库存
+  cachedStock      Int?
+  /// 行情报价最后探测时间
+  quoteUpdatedAt   DateTime?
+  /// 是否优先消耗本地卡密库存（true 本地有卡先发本地，缺货再调上游；false 直接走上游比价）
+  preferLocalStock Boolean      @default(true)
+  /// 映射启用状态（ACTIVE 参与比价 / INACTIVE 暂停）
+  status           EntityStatus @default(ACTIVE)
+  /// 创建时间
+  createdAt        DateTime     @default(now())
+  /// 最后更新时间
+  updatedAt        DateTime     @updatedAt
+
+  /// 该映射触发的进货执行日志列表
+  orderLogs UpstreamOrderLog[]
+
+  @@unique([skuId, storeId, remoteProductId])
+  @@index([skuId, status])
+}
+
+/// 上游自动比价进货履约日志表（记录每次比价选店、故障切换、实付进货成本与单笔净利润）
+model UpstreamOrderLog {
+  /// 进货日志唯一 ID
+  id            String          @id @default(cuid())
+  /// 本地订单 ID（关联 Order.id）
+  orderId       String
+  /// 本地订单关联对象
+  order         Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  /// 尝试采购的上游店铺 ID（关联 UpstreamStore.id）
+  storeId       String
+  /// 上游店铺关联对象
+  store         UpstreamStore   @relation(fields: [storeId], references: [id], onDelete: Cascade)
+  /// 命中的映射规则 ID（关联 SkuSupplierMap.id）
+  mappingId     String?
+  /// 映射规则关联对象
+  mapping       SkuSupplierMap? @relation(fields: [mappingId], references: [id], onDelete: SetNull)
+  /// 上游店铺生成的外部订单号
+  remoteOrderNo String?
+  /// 采购数量
+  quantity      Int
+  /// 本次实际进货单价（元）
+  unitCost      Decimal         @db.Decimal(10, 2)
+  /// 本次实际进货总成本（元）
+  totalCost     Decimal         @db.Decimal(10, 2)
+  /// 本地订单实收金额（元）
+  saleAmount    Decimal         @db.Decimal(10, 2)
+  /// 本单毛利金额（元，实收减进货总成本）
+  profit        Decimal         @db.Decimal(10, 2)
+  /// 执行结果状态（SUCCESS 成功出卡 / FAILED 失败并切下一家 / SKIPPED 触发熔断或余额不足跳过）
+  status        String
+  /// 失败或跳过原因详情
+  errorMessage  String?         @db.Text
+  /// 上游接口返回原始报文 JSON
+  rawResponse   Json?
+  /// 日志记录时间
+  createdAt     DateTime        @default(now())
+
+  @@index([orderId])
+  @@index([storeId, createdAt])
+}
+

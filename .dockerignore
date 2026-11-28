@@ -1,0 +1,15 @@
+node_modules
+.next
+dist
+.git
+.env
+.env.*
+!.env.example
+!.env.production.example
+coverage
+test-results
+playwright-report
+*.tsbuildinfo
+deploy/.env
+deploy/*.tar.gz
+deploy/.local-settings.json
