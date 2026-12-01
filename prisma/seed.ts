@@ -45,17 +45,19 @@ async function main() {
     });
   }
 
-  // 8 Curated Categories (Codex, Claude, Grok, Gemini, Muse, Residential IP, Overseas SMS, Official API Key)
-  async function ensureCategory(name: string, nameEn: string, icon: string, sort: number) {
-    const existing = await prisma.category.findFirst({ where: { name } });
-    if (existing) {
-      return prisma.category.update({
-        where: { id: existing.id },
-        data: { nameEn, icon, sort },
-      });
-    }
-    return prisma.category.create({ data: { name, nameEn, icon, sort } });
-  }
+  const existingProductCount = await prisma.product.count();
+  if (seedDemoStock || existingProductCount === 0) {
+    // 8 Curated Categories (Codex, Claude, Grok, Gemini, Muse, Residential IP, Overseas SMS, Official API Key)
+    const ensureCategory = async (name: string, nameEn: string, icon: string, sort: number) => {
+      const existing = await prisma.category.findFirst({ where: { name } });
+      if (existing) {
+        return prisma.category.update({
+          where: { id: existing.id },
+          data: { nameEn, icon, sort },
+        });
+      }
+      return prisma.category.create({ data: { name, nameEn, icon, sort } });
+    };
 
   const catCodex = await ensureCategory("Codex", "Codex", "codex", 1);
   const catClaude = await ensureCategory("Claude", "Claude", "claude", 2);
@@ -762,13 +764,14 @@ async function main() {
   }
 
   // Clean up legacy generic categories if empty
-  for (const legacyName of ["AI 会员", "API 额度"]) {
-    const legacyCat = await prisma.category.findFirst({
-      where: { name: legacyName },
-      include: { _count: { select: { products: true } } },
-    });
-    if (legacyCat && legacyCat._count.products === 0) {
-      await prisma.category.delete({ where: { id: legacyCat.id } });
+    for (const legacyName of ["AI 会员", "API 额度"]) {
+      const legacyCat = await prisma.category.findFirst({
+        where: { name: legacyName },
+        include: { _count: { select: { products: true } } },
+      });
+      if (legacyCat && legacyCat._count.products === 0) {
+        await prisma.category.delete({ where: { id: legacyCat.id } });
+      }
     }
   }
 
