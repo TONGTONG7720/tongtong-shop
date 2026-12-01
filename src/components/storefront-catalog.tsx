@@ -517,7 +517,7 @@ function SpotlightProductCard({
           </div>
 
           <Link
-            href={`/products/${product.slug}`}
+            href={`/products/${encodeURIComponent(product.slug)}`}
             className={`group/btn inline-flex h-10 items-center gap-2 rounded-full pl-4 pr-1.5 text-xs font-semibold transition-all duration-200 ${
               isOut
                 ? "border border-black/15 bg-transparent text-zinc-500 dark:border-white/15"

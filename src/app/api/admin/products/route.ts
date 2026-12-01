@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
+import { Prisma, prisma } from "@/lib/prisma";
 import { getClientIp, handleApiError } from "@/lib/request";
+import { normalizeProductSlug } from "@/lib/utils";
 import { requireRole } from "@/server/auth";
 import { writeAdminLog } from "@/server/admin-log";
 
@@ -15,7 +16,7 @@ const formFieldSchema = z.object({
 
 const schema = z.object({
   categoryId: z.string().min(1),
-  slug: z.string().min(1).max(80),
+  slug: z.string().max(80).optional().default(""),
   name: z.string().min(1).max(120),
   nameEn: z.string().min(1).max(120),
   brand: z.string().default("other"),
@@ -39,7 +40,17 @@ export async function GET() {
       orderBy: [{ sort: "asc" }, { createdAt: "desc" }],
       include: {
         category: true,
-        skus: { orderBy: [{ sort: "asc" }, { price: "asc" }] },
+        skus: {
+          orderBy: [{ sort: "asc" }, { price: "asc" }],
+          include: {
+            _count: {
+              select: {
+                cardKeys: { where: { status: "AVAILABLE" } },
+                supplierMaps: { where: { status: "ACTIVE" } },
+              },
+            },
+          },
+        },
       },
     });
     return NextResponse.json({ items });
@@ -52,10 +63,11 @@ export async function POST(req: NextRequest) {
   try {
     const admin = await requireRole("ADMIN");
     const body = schema.parse(await req.json());
+    const slug = normalizeProductSlug(body.slug.trim() || body.nameEn || body.name).slice(0, 80);
     const item = await prisma.product.create({
       data: {
         categoryId: body.categoryId,
-        slug: body.slug.trim(),
+        slug,
         name: body.name.trim(),
         nameEn: body.nameEn.trim(),
         brand: body.brand,
@@ -84,6 +96,12 @@ export async function POST(req: NextRequest) {
     });
     return NextResponse.json({ item });
   } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      return NextResponse.json(
+        { error: "该商品路径 Slug 已存在，请换一个名称或后缀" },
+        { status: 409 }
+      );
+    }
     return handleApiError(err);
   }
 }

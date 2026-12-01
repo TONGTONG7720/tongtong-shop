@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { prisma } from "@/lib/prisma";
+import { Prisma, prisma } from "@/lib/prisma";
 import { getClientIp, handleApiError } from "@/lib/request";
+import { normalizeProductSlug } from "@/lib/utils";
 import { requireRole } from "@/server/auth";
 import { writeAdminLog } from "@/server/admin-log";
 
@@ -41,6 +42,9 @@ export async function PATCH(
     const { id } = await params;
     const body = schema.parse(await req.json());
     const data: Record<string, unknown> = { ...body };
+    if (body.slug !== undefined) {
+      data.slug = normalizeProductSlug(body.slug).slice(0, 80);
+    }
     if ("commissionRate" in body) {
       data.commissionRate =
         body.commissionRate !== undefined && body.commissionRate !== null && body.commissionRate !== ""
@@ -60,6 +64,12 @@ export async function PATCH(
     });
     return NextResponse.json({ item });
   } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      return NextResponse.json(
+        { error: "该商品路径 Slug 已存在，请换一个名称或后缀" },
+        { status: 409 }
+      );
+    }
     return handleApiError(err);
   }
 }

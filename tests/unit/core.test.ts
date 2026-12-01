@@ -4,6 +4,7 @@ import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { redis } from "@/lib/redis";
 import { handleApiError } from "@/lib/request";
+import { normalizeProductSlug } from "@/lib/utils";
 import {
   buildYipaySign,
   buildYipaySubmitUrl,
@@ -605,5 +606,14 @@ describe("Platform Security & Anti-Abuse Hardening", () => {
     expect(prodJson.error).not.toContain("internal_db_password_leak");
     expect(prodJson).toMatchObject({ code: "INTERNAL_ERROR" });
     expect(spy).toHaveBeenCalled();
+  });
+
+  it("normalizes product slugs safely regardless of spaces, URLs, or uppercase", () => {
+    expect(normalizeProductSlug("ChatGPT Pro 50x")).toBe("chatgpt-pro-50x");
+    expect(normalizeProductSlug("https://tongtongshop.online/products/ChatGPT Pro 20x/")).toBe(
+      "chatgpt-pro-20x"
+    );
+    expect(normalizeProductSlug("  ChatGPT_Go  ")).toBe("chatgpt-go");
+    expect(normalizeProductSlug("")).toMatch(/^item-/);
   });
 });

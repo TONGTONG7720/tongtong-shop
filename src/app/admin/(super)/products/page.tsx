@@ -5,11 +5,13 @@ import {
   Check,
   ChevronUp,
   Edit3,
+  ExternalLink,
   Plus,
   Search,
   Trash2,
   X,
 } from "lucide-react";
+import { normalizeProductSlug } from "@/lib/utils";
 import { Badge, Button, Card, Input, Textarea } from "@/components/ui/primitives";
 
 interface CategoryOption {
@@ -26,6 +28,10 @@ interface SkuItem {
   durationDays: number | null;
   newapiQuota: number | null;
   status: string;
+  _count?: {
+    cardKeys?: number;
+    supplierMaps?: number;
+  };
 }
 
 interface ProductItem {
@@ -105,17 +111,21 @@ export default function AdminProductsPage() {
   const [editingProductId, setEditingProductId] = React.useState<string | null>(null);
   const [productDraft, setProductDraft] = React.useState<{
     categoryId: string;
+    slug: string;
     name: string;
     nameEn: string;
     brand: string;
+    deliveryType: "CARD" | "MANUAL" | "SHARED" | "NEWAPI";
     description: string;
     tutorial: string;
     sort: number;
   }>({
     categoryId: "",
+    slug: "",
     name: "",
     nameEn: "",
     brand: "openai",
+    deliveryType: "CARD",
     description: "",
     tutorial: "",
     sort: 0,
@@ -165,12 +175,13 @@ export default function AdminProductsPage() {
       return setError("formFields JSON 格式错误");
     }
 
+    const finalSlug = normalizeProductSlug(slug.trim() || nameEn || name);
     const res = await fetch("/api/admin/products", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         categoryId,
-        slug,
+        slug: finalSlug,
         name,
         nameEn: nameEn || name,
         brand,
@@ -190,7 +201,7 @@ export default function AdminProductsPage() {
     setDescription("");
     setTutorial("");
     setShowCreate(false);
-    flashNotice("新商品创建成功");
+    flashNotice("新商品创建成功（请继续在下方添加至少 1 个在售规格 SKU，前台首页才会展示）");
     void reload();
   }
 
@@ -198,9 +209,11 @@ export default function AdminProductsPage() {
     setEditingProductId(p.id);
     setProductDraft({
       categoryId: p.categoryId,
+      slug: p.slug,
       name: p.name,
       nameEn: p.nameEn,
       brand: p.brand,
+      deliveryType: p.deliveryType,
       description: p.description,
       tutorial: p.tutorial ?? "",
       sort: p.sort,
@@ -211,14 +224,19 @@ export default function AdminProductsPage() {
     setSavingProduct(true);
     setError("");
     try {
+      const normalizedSlug = normalizeProductSlug(
+        productDraft.slug.trim() || productDraft.nameEn.trim() || productDraft.name.trim()
+      );
       const res = await fetch(`/api/admin/products/${id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           categoryId: productDraft.categoryId,
+          slug: normalizedSlug,
           name: productDraft.name.trim(),
           nameEn: productDraft.nameEn.trim() || productDraft.name.trim(),
           brand: productDraft.brand,
+          deliveryType: productDraft.deliveryType,
           description: productDraft.description,
           tutorial: productDraft.tutorial || null,
           sort: Number(productDraft.sort) || 0,
@@ -402,10 +420,12 @@ export default function AdminProductsPage() {
               ))}
             </select>
             <Input
-              required
-              placeholder="Slug (如 cursor-pro)"
+              placeholder="访问路径 Slug（选填，如 chatgpt-pro-50x，留空自动生成）"
               value={slug}
               onChange={(e) => setSlug(e.target.value)}
+              onBlur={() => {
+                if (slug.trim()) setSlug(normalizeProductSlug(slug));
+              }}
             />
             <Input
               required
@@ -544,7 +564,18 @@ export default function AdminProductsPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {p.status === "ACTIVE" && (
+                    <a
+                      href={`/products/${encodeURIComponent(p.slug)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-black/[0.08] px-2.5 text-xs font-semibold text-zinc-600 transition-colors hover:border-black/25 hover:text-[#09090b] dark:border-white/10 dark:text-zinc-300 dark:hover:text-white"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      前台预览
+                    </a>
+                  )}
                   <Button
                     size="sm"
                     variant="outline"
@@ -570,6 +601,12 @@ export default function AdminProductsPage() {
                 </div>
               </div>
 
+              {p.skus.filter((s) => s.status === "ACTIVE").length === 0 && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+                  尚未添加在售规格（SKU），前台首页暂不展示——请在下方填写「新 SKU 名称」与「现价」并点击「添加 SKU」即可显示在前台。
+                </div>
+              )}
+
               {/* Inline Product Edit Panel */}
               {isEditingThisProduct && (
                 <div className="rounded-2xl border border-black/[0.08] bg-[#faf9f6] p-4 space-y-3 dark:border-white/10 dark:bg-white/[0.03]">
@@ -593,6 +630,16 @@ export default function AdminProductsPage() {
                       value={productDraft.name}
                       onChange={(e) => setProductDraft((d) => ({ ...d, name: e.target.value }))}
                     />
+                    <Input
+                      placeholder="访问路径 Slug（如 chatgpt-pro-50x）"
+                      value={productDraft.slug}
+                      onChange={(e) => setProductDraft((d) => ({ ...d, slug: e.target.value }))}
+                      onBlur={() => {
+                        if (productDraft.slug.trim()) {
+                          setProductDraft((d) => ({ ...d, slug: normalizeProductSlug(d.slug) }));
+                        }
+                      }}
+                    />
                     <select
                       className={SELECT_CLS}
                       value={productDraft.brand}
@@ -604,20 +651,35 @@ export default function AdminProductsPage() {
                         </option>
                       ))}
                     </select>
-                    <Input
-                      className="sm:col-span-2"
-                      placeholder="商品简介"
-                      value={productDraft.description}
+                    <select
+                      className={SELECT_CLS}
+                      value={productDraft.deliveryType}
                       onChange={(e) =>
-                        setProductDraft((d) => ({ ...d, description: e.target.value }))
+                        setProductDraft((d) => ({
+                          ...d,
+                          deliveryType: e.target.value as "CARD" | "MANUAL" | "SHARED" | "NEWAPI",
+                        }))
                       }
-                    />
+                    >
+                      <option value="CARD">CARD (卡密自动发)</option>
+                      <option value="MANUAL">MANUAL (代充/人工处理)</option>
+                      <option value="SHARED">SHARED (共享座位)</option>
+                      <option value="NEWAPI">NEWAPI (API 实时码)</option>
+                    </select>
                     <Input
                       type="number"
                       placeholder="排序（越小越靠前）"
                       value={productDraft.sort}
                       onChange={(e) =>
                         setProductDraft((d) => ({ ...d, sort: Number(e.target.value) }))
+                      }
+                    />
+                    <Input
+                      className="sm:col-span-3"
+                      placeholder="商品简介"
+                      value={productDraft.description}
+                      onChange={(e) =>
+                        setProductDraft((d) => ({ ...d, description: e.target.value }))
                       }
                     />
                     <Textarea
@@ -784,6 +846,22 @@ export default function AdminProductsPage() {
                           {s.newapiQuota && (
                             <Badge variant="outline">Quota {s.newapiQuota}</Badge>
                           )}
+                          {p.deliveryType === "CARD" && (() => {
+                            const cardCount = s._count?.cardKeys ?? 0;
+                            const upstreamCount = s._count?.supplierMaps ?? 0;
+                            if (cardCount > 0 || upstreamCount > 0) {
+                              return (
+                                <Badge variant="green">
+                                  卡密库存 {cardCount} 张{upstreamCount > 0 ? " · 已接上游" : ""}
+                                </Badge>
+                              );
+                            }
+                            return (
+                              <span className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/[0.1] px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                                0 张卡密（前台显示缺货：去「卡密库存」导卡，或点上方编辑改为 MANUAL 代充）
+                              </span>
+                            );
+                          })()}
                           {s.status !== "ACTIVE" && <Badge variant="danger">已停售</Badge>}
                         </div>
 

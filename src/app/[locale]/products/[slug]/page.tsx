@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { normalizeProductSlug } from "@/lib/utils";
 import { getCurrentUser } from "@/server/auth";
 import { getAvailableCryptoChannels } from "@/server/payments/crypto";
 import { getSetting, isMockPayAvailable } from "@/server/settings";
@@ -23,9 +24,20 @@ export default async function ProductDetailPage({
   const { renewSeatId } = await searchParams;
   const td = await getTranslations("delivery");
 
+  const rawSlug = (() => {
+    try {
+      return decodeURIComponent(slug);
+    } catch {
+      return slug;
+    }
+  })();
+  const normalizedSlug = normalizeProductSlug(rawSlug);
+
   const [product, user, yipay, mockPay, cryptoPay] = await Promise.all([
-    prisma.product.findUnique({
-      where: { slug },
+    prisma.product.findFirst({
+      where: {
+        OR: [{ slug: rawSlug }, { slug }, { slug: normalizedSlug }],
+      },
       include: {
         category: true,
         skus: {
