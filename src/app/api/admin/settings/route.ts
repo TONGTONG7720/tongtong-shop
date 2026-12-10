@@ -13,6 +13,7 @@ import {
 const updateSchema = z.object({
   key: z.enum([
     "site",
+    "pricing",
     "yipay",
     "mockPay",
     "cryptoPay",

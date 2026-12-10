@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import {
   Check,
   ChevronUp,
@@ -8,19 +9,24 @@ import {
   Edit3,
   ExternalLink,
   Link2,
+  Lock,
   Plus,
+  RefreshCw,
   Search,
   Store,
   Trash2,
+  TrendingUp,
   X,
 } from "lucide-react";
 import { normalizeProductSlug } from "@/lib/utils";
 import {
+  calcMarkedUpPrice,
   extractProductSourceMeta,
   mergeProductSourceMeta,
   resolveSkuSource,
   sanitizeHttpUrl,
   upsertSkuSourceInConfig,
+  type PricingSettings,
 } from "@/lib/supplier-sources";
 import { Badge, Button, Card, Input, Textarea } from "@/components/ui/primitives";
 
@@ -83,6 +89,8 @@ const SELECT_CLS =
 export default function AdminProductsPage() {
   const [products, setProducts] = React.useState<ProductItem[]>([]);
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
+  const [pricing, setPricing] = React.useState<PricingSettings | null>(null);
+  const [runningPricing, setRunningPricing] = React.useState<"syncNow" | "recalcAll" | null>(null);
   const [statusFilter, setStatusFilter] = React.useState<"ACTIVE" | "ALL" | "INACTIVE">("ACTIVE");
   const [filterCat, setFilterCat] = React.useState<string>("all");
   const [searchQ, setSearchQ] = React.useState("");
@@ -109,7 +117,10 @@ export default function AdminProductsPage() {
 
   // Quick add SKU per product
   const [skuForm, setSkuForm] = React.useState<
-    Record<string, { name: string; price: string; originalPrice: string; extra: string }>
+    Record<
+      string,
+      { name: string; costPrice: string; price: string; originalPrice: string; extra: string }
+    >
   >({});
 
   // Inline edit SKU state
@@ -124,6 +135,7 @@ export default function AdminProductsPage() {
     sourceUrl: string;
     sourceCostPrice: string;
     sourceNote: string;
+    sourceLocked: boolean;
   }>({
     name: "",
     price: "",
@@ -134,6 +146,7 @@ export default function AdminProductsPage() {
     sourceUrl: "",
     sourceCostPrice: "",
     sourceNote: "",
+    sourceLocked: false,
   });
   const [savingSku, setSavingSku] = React.useState(false);
 
@@ -192,23 +205,54 @@ export default function AdminProductsPage() {
 
   React.useEffect(() => {
     let active = true;
-    Promise.all([fetch("/api/admin/products"), fetch("/api/admin/categories")]).then(
-      async ([pRes, cRes]) => {
-        if (!active) return;
-        const pData = await pRes.json();
-        const cData = await cRes.json();
-        if (!pRes.ok) return setError(pData.error || "加载失败");
-        setProducts(pData.items);
-        if (cRes.ok) {
-          setCategories(cData.items);
-          setCategoryId((prev) => prev || cData.items[0]?.id || "");
-        }
+    Promise.all([
+      fetch("/api/admin/products"),
+      fetch("/api/admin/categories"),
+      fetch("/api/admin/pricing"),
+    ]).then(async ([pRes, cRes, prRes]) => {
+      if (!active) return;
+      const pData = await pRes.json();
+      const cData = await cRes.json();
+      if (!pRes.ok) return setError(pData.error || "加载失败");
+      setProducts(pData.items);
+      if (cRes.ok) {
+        setCategories(cData.items);
+        setCategoryId((prev) => prev || cData.items[0]?.id || "");
       }
-    );
+      if (prRes.ok) {
+        const prData = await prRes.json();
+        if (prData.pricing) setPricing(prData.pricing);
+      }
+    });
     return () => {
       active = false;
     };
   }, []);
+
+  async function runPricingAction(action: "syncNow" | "recalcAll") {
+    setRunningPricing(action);
+    setError("");
+    try {
+      const payload: Record<string, unknown> = { action };
+      if (action === "recalcAll") {
+        payload.markupPercent = Number(pricing?.markupPercent ?? 5);
+      }
+      const res = await fetch("/api/admin/pricing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) {
+        return setError(d.error || "执行自动定价/同步失败");
+      }
+      if (d.pricing) setPricing(d.pricing);
+      flashNotice(d.pricing?.lastSyncSummary || "定价任务已完成");
+      void reload();
+    } finally {
+      setRunningPricing(null);
+    }
+  }
 
   async function createProduct(e: React.FormEvent) {
     e.preventDefault();
@@ -353,9 +397,25 @@ export default function AdminProductsPage() {
     });
     const d = await res.json();
     if (!res.ok) return setError(d.error || "添加 SKU 失败");
+
+    const trimmedCost = f.costPrice?.trim();
+    const meta = extractProductSourceMeta(product.supplierConfig);
+    if (trimmedCost && meta.defaultSourceUrl && d.item?.id) {
+      const nextCfg = upsertSkuSourceInConfig(product.supplierConfig, d.item.id, {
+        url: meta.defaultSourceUrl,
+        shopName: meta.defaultShopName,
+        costPrice: Number(trimmedCost).toFixed(2),
+      });
+      await fetch(`/api/admin/products/${product.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ supplierConfig: nextCfg }),
+      });
+    }
+
     setSkuForm((prev) => ({
       ...prev,
-      [product.id]: { name: "", price: "", originalPrice: "", extra: "" },
+      [product.id]: { name: "", costPrice: "", price: "", originalPrice: "", extra: "" },
     }));
     flashNotice(`已添加规格「${f.name.trim()}」`);
     void reload();
@@ -380,6 +440,7 @@ export default function AdminProductsPage() {
       sourceUrl: exactSource?.url ?? "",
       sourceCostPrice: exactSource?.costPrice ?? "",
       sourceNote: exactSource?.note ?? "",
+      sourceLocked: exactSource?.locked === true,
     });
   }
 
@@ -388,9 +449,15 @@ export default function AdminProductsPage() {
     if (!skuEditDraft.name.trim() || !Number.isFinite(priceNum) || priceNum < 0) {
       return setError("请输入有效的 SKU 名称和价格");
     }
-    const trimmedSourceUrl = skuEditDraft.sourceUrl.trim();
-    if (trimmedSourceUrl && !sanitizeHttpUrl(trimmedSourceUrl)) {
+    const meta = extractProductSourceMeta(product.supplierConfig);
+    const effectiveSourceUrl =
+      skuEditDraft.sourceUrl.trim() ||
+      (skuEditDraft.sourceLocked ? meta.defaultSourceUrl ?? "" : "");
+    if (skuEditDraft.sourceUrl.trim() && !sanitizeHttpUrl(skuEditDraft.sourceUrl)) {
       return setError("对应店铺商品链接必须以 http:// 或 https:// 开头");
+    }
+    if (skuEditDraft.sourceLocked && !effectiveSourceUrl) {
+      return setError("锁定自动跟价需先填写该 SKU 或商品的货源链接");
     }
     setSavingSku(true);
     setError("");
@@ -420,12 +487,13 @@ export default function AdminProductsPage() {
       const nextSupplierConfig = upsertSkuSourceInConfig(
         product.supplierConfig,
         skuId,
-        trimmedSourceUrl
+        effectiveSourceUrl
           ? {
-              url: trimmedSourceUrl,
+              url: effectiveSourceUrl,
               shopName: skuEditDraft.sourceShopName.trim() || undefined,
               costPrice: skuEditDraft.sourceCostPrice.trim() || undefined,
               note: skuEditDraft.sourceNote.trim() || undefined,
+              locked: skuEditDraft.sourceLocked,
             }
           : null
       );
@@ -516,7 +584,7 @@ export default function AdminProductsPage() {
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight">商品与 SKU 管理</h1>
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-            直接点击任意规格 SKU 的「改价 / 编辑」按钮即可实时修改售价、划线原价与上下架状态。
+            直接点击任意规格 SKU 的「改价 / 编辑」按钮即可实时修改售价、货源与自动跟价锁定状态。
           </p>
         </div>
         <Button onClick={() => setShowCreate((v) => !v)}>
@@ -524,6 +592,66 @@ export default function AdminProductsPage() {
           {showCreate ? "收起新增表单" : "新增商品"}
         </Button>
       </div>
+
+      {/* Auto-Pricing & Auto-Sync Engine Status Bar */}
+      {pricing && (
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-emerald-500/25 bg-emerald-500/[0.04] p-4">
+          <div className="space-y-1 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                <TrendingUp className="h-3.5 w-3.5" />
+                自动定价与跟价引擎
+              </span>
+              <Badge variant="green">默认加价 +{pricing.markupPercent}%</Badge>
+              <Badge variant="outline">
+                {pricing.autoSyncEnabled
+                  ? `每 ${pricing.syncIntervalHours}h 自动同步（防错价 ±${pricing.maxChangePercent}%）`
+                  : "定时跟价已关闭"}
+              </Badge>
+            </div>
+            <p className="text-[11px] text-zinc-600 dark:text-zinc-300">
+              {pricing.lastSyncAt
+                ? `最近同步 ${new Date(pricing.lastSyncAt).toLocaleString("zh-CN", {
+                    timeZone: "Asia/Shanghai",
+                    hour12: false,
+                  })} · `
+                : ""}
+              {pricing.lastSyncSummary || "尚未执行自动同步"}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={runningPricing !== null}
+              onClick={() => void runPricingAction("syncNow")}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${runningPricing === "syncNow" ? "animate-spin" : ""}`}
+              />
+              {runningPricing === "syncNow" ? "同步中..." : "立即同步低价"}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={runningPricing !== null}
+              onClick={() => void runPricingAction("recalcAll")}
+            >
+              <TrendingUp className="h-3.5 w-3.5" />
+              {runningPricing === "recalcAll"
+                ? "重算中..."
+                : `按 +${pricing.markupPercent}% 重算全站`}
+            </Button>
+            <Link
+              href="/admin/settings?tab=pricing"
+              className="inline-flex h-8 items-center rounded-xl border border-black/[0.08] bg-white px-2.5 text-xs font-semibold text-zinc-600 hover:border-black/25 hover:text-[#09090b] dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-300 dark:hover:text-white"
+            >
+              配置规则
+            </Link>
+          </div>
+        </Card>
+      )}
 
       {/* Feedback Banner */}
       {notice && (
@@ -1077,9 +1205,19 @@ export default function AdminProductsPage() {
                                 placeholder="15.00"
                                 className="font-mono"
                                 value={skuEditDraft.sourceCostPrice}
-                                onChange={(e) =>
-                                  setSkuEditDraft((d) => ({ ...d, sourceCostPrice: e.target.value }))
-                                }
+                                onChange={(e) => {
+                                  const nextCost = e.target.value;
+                                  const autoEnabled = pricing?.autoMarkupEnabled ?? true;
+                                  const markupPct = pricing?.markupPercent ?? 5;
+                                  const computed = autoEnabled
+                                    ? calcMarkedUpPrice(nextCost, markupPct)
+                                    : "";
+                                  setSkuEditDraft((d) => ({
+                                    ...d,
+                                    sourceCostPrice: nextCost,
+                                    ...(computed ? { price: computed } : {}),
+                                  }));
+                                }}
                               />
                             </div>
                             <div className="sm:col-span-2 space-y-1">
@@ -1095,6 +1233,17 @@ export default function AdminProductsPage() {
                               />
                             </div>
                           </div>
+
+                          <label className="flex items-center gap-2 text-[11px] font-semibold text-zinc-600 cursor-pointer dark:text-zinc-300">
+                            <input
+                              type="checkbox"
+                              checked={skuEditDraft.sourceLocked}
+                              onChange={(e) =>
+                                setSkuEditDraft((d) => ({ ...d, sourceLocked: e.target.checked }))
+                              }
+                            />
+                            锁定此规格（不参与自动跟价与全站批量重算）
+                          </label>
 
                           <div className="flex items-center gap-2">
                             <Button
@@ -1194,6 +1343,12 @@ export default function AdminProductsPage() {
                               未绑货源链接
                             </span>
                           )}
+                          {resolved.locked && (
+                            <Badge variant="outline">
+                              <Lock className="mr-1 h-2.5 w-2.5" />
+                              已锁定跟价
+                            </Badge>
+                          )}
                           {s.status !== "ACTIVE" && <Badge variant="danger">已停售</Badge>}
                         </div>
 
@@ -1231,11 +1386,43 @@ export default function AdminProductsPage() {
                       setSkuForm((prev) => ({
                         ...prev,
                         [p.id]: {
-                          ...(prev[p.id] ?? { price: "", originalPrice: "", extra: "" }),
+                          ...(prev[p.id] ?? { costPrice: "", price: "", originalPrice: "", extra: "" }),
                           name: e.target.value,
                         },
                       }))
                     }
+                  />
+                  <Input
+                    className="max-w-[120px] font-mono"
+                    type="number"
+                    step="0.01"
+                    placeholder={`成本 ¥ (+${pricing?.markupPercent ?? 5}%)`}
+                    value={skuForm[p.id]?.costPrice ?? ""}
+                    onChange={(e) => {
+                      const nextCost = e.target.value;
+                      const autoEnabled = pricing?.autoMarkupEnabled ?? true;
+                      const markupPct = pricing?.markupPercent ?? 5;
+                      const computed = autoEnabled
+                        ? calcMarkedUpPrice(nextCost, markupPct)
+                        : "";
+                      setSkuForm((prev) => {
+                        const existing = prev[p.id] ?? {
+                          name: "",
+                          costPrice: "",
+                          price: "",
+                          originalPrice: "",
+                          extra: "",
+                        };
+                        return {
+                          ...prev,
+                          [p.id]: {
+                            ...existing,
+                            costPrice: nextCost,
+                            ...(computed ? { price: computed } : {}),
+                          },
+                        };
+                      });
+                    }}
                   />
                   <Input
                     className="max-w-[115px] font-mono"
@@ -1247,7 +1434,7 @@ export default function AdminProductsPage() {
                       setSkuForm((prev) => ({
                         ...prev,
                         [p.id]: {
-                          ...(prev[p.id] ?? { name: "", originalPrice: "", extra: "" }),
+                          ...(prev[p.id] ?? { name: "", costPrice: "", originalPrice: "", extra: "" }),
                           price: e.target.value,
                         },
                       }))
@@ -1263,7 +1450,7 @@ export default function AdminProductsPage() {
                       setSkuForm((prev) => ({
                         ...prev,
                         [p.id]: {
-                          ...(prev[p.id] ?? { name: "", price: "", extra: "" }),
+                          ...(prev[p.id] ?? { name: "", costPrice: "", price: "", extra: "" }),
                           originalPrice: e.target.value,
                         },
                       }))
@@ -1281,7 +1468,7 @@ export default function AdminProductsPage() {
                         setSkuForm((prev) => ({
                           ...prev,
                           [p.id]: {
-                            ...(prev[p.id] ?? { name: "", price: "", originalPrice: "" }),
+                            ...(prev[p.id] ?? { name: "", costPrice: "", price: "", originalPrice: "" }),
                             extra: e.target.value,
                           },
                         }))

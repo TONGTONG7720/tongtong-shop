@@ -3,11 +3,24 @@
  * Kept strictly for admin/staff backend workflows; never expose to public storefront props.
  */
 
+export interface PricingSettings {
+  autoMarkupEnabled: boolean;
+  markupPercent: number;
+  autoSyncEnabled: boolean;
+  syncIntervalHours: number;
+  maxChangePercent: number;
+  updateSupplierLinks: boolean;
+  lastSyncAt: string;
+  lastSyncSummary: string;
+}
+
 export interface SkuSourceLink {
   url: string;
   shopName?: string;
   costPrice?: string;
   note?: string;
+  locked?: boolean;
+  lastSyncedAt?: string;
 }
 
 export interface ProductSourceMeta {
@@ -23,6 +36,8 @@ export interface ResolvedSkuSource {
   costPrice?: string;
   note?: string;
   compareUrl?: string;
+  locked?: boolean;
+  lastSyncedAt?: string;
   isExactSku: boolean;
 }
 
@@ -54,13 +69,64 @@ function sanitizeSkuSourceLink(raw: unknown): SkuSourceLink | undefined {
   const shopName = trimOptionalText(raw.shopName);
   const costPrice = trimOptionalText(raw.costPrice);
   const note = trimOptionalText(raw.note);
+  const locked = raw.locked === true;
+  const lastSyncedAt = trimOptionalText(raw.lastSyncedAt);
 
   return {
     url,
     ...(shopName ? { shopName } : {}),
     ...(costPrice ? { costPrice } : {}),
     ...(note ? { note } : {}),
+    ...(locked ? { locked: true } : {}),
+    ...(lastSyncedAt ? { lastSyncedAt } : {}),
   };
+}
+
+/**
+ * Computes marked-up price in integer cents using ceiling rounding so margin never falls short.
+ */
+export function calcMarkedUpPriceCents(costCents: number, markupPercent: number): number {
+  const safeCost = Number.isFinite(costCents) && costCents > 0 ? Math.round(costCents) : 0;
+  if (safeCost === 0) return 0;
+  const safePct =
+    Number.isFinite(markupPercent) && markupPercent >= 0 ? Math.min(markupPercent, 500) : 0;
+  const multiplierBps = Math.round((100 + safePct) * 100);
+  return Math.floor((safeCost * multiplierBps + 9999) / 10000);
+}
+
+/**
+ * Formats a marked-up price string ("XX.XX") from a candidate cost value, or "" if invalid.
+ */
+export function calcMarkedUpPrice(
+  costPrice: number | string,
+  markupPercent: number
+): string {
+  const raw = typeof costPrice === "number" ? String(costPrice) : costPrice.trim();
+  if (!raw) return "";
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0) return "";
+  const cents = calcMarkedUpPriceCents(Math.round(num * 100), markupPercent);
+  return (cents / 100).toFixed(2);
+}
+
+/**
+ * Updates inline CNY/¥ price figures inside product copy strictly for matching old SKU cents.
+ */
+export function replaceInlinePrices(
+  text: string | null | undefined,
+  priceMapCents: Map<number, number>
+): string | null {
+  if (text == null) return null;
+  return text.replace(/(¥|￥|CNY\s*)(\d+(?:\.\d+)?)/gi, (match, prefix, numStr) => {
+    const oldCents = Math.round(Number(numStr) * 100);
+    const newCents = priceMapCents.get(oldCents);
+    if (newCents === undefined) return match;
+    const formatted =
+      !numStr.includes(".") && newCents % 100 === 0
+        ? String(newCents / 100)
+        : (newCents / 100).toFixed(2);
+    return `${prefix}${formatted}`;
+  });
 }
 
 /**
@@ -110,6 +176,8 @@ export function resolveSkuSource(
       costPrice: exact.costPrice,
       note: exact.note,
       compareUrl: meta.compareUrl,
+      locked: exact.locked === true,
+      lastSyncedAt: exact.lastSyncedAt,
       isExactSku: true,
     };
   }

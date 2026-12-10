@@ -13,6 +13,7 @@ import {
   verifyCryptoOrderPayment,
 } from "@/server/payments/crypto";
 import { getSetting } from "@/server/settings";
+import { syncPricesFromAiprice } from "@/server/price-sync";
 import { getSupplierAdapter } from "@/server/suppliers";
 import { fulfillViaSmartUpstream } from "@/server/upstream";
 
@@ -369,4 +370,8 @@ export async function runAllWorkerTasks(): Promise<void> {
       // Ignore
     }
   }
+
+  void syncPricesFromAiprice({ force: false, triggeredBy: "worker" }).catch((err) => {
+    console.error("[Worker] Auto price sync error:", err);
+  });
 }

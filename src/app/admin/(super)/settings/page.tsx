@@ -13,9 +13,11 @@ import {
   KeyRound,
   Mail,
   QrCode,
+  RefreshCw,
   Save,
   Shield,
   Sparkles,
+  TrendingUp,
   Upload,
   Users,
   X,
@@ -26,6 +28,7 @@ type SettingsMap = Record<string, Record<string, unknown>>;
 
 const TABS = [
   { key: "site", label: "站点品牌", desc: "店铺名称、Logo 路径与页脚声明", icon: Globe },
+  { key: "pricing", label: "自动加价与跟价", desc: "默认利润加价比例、定时跟价频率与防错价保护", icon: TrendingUp },
   { key: "remoteSetup", label: "远程协助 / 二维码", desc: "免费 1v1 远程装机二维码与文案", icon: QrCode },
   { key: "yipay", label: "彩虹易支付", desc: "线上支付宝 / 微信收款商户对接", icon: CreditCard },
   { key: "cryptoPay", label: "加密货币 (USDT)", desc: "零手续费链上 USDT-TRC20 / BEP20 直收", icon: Coins },
@@ -49,6 +52,31 @@ const FIELD_META: Record<
   accentColor: { label: "品牌辅助色值", hint: "Hex 色值" },
   footerDisclaimer: { label: "页脚免责声明（中文）", multiline: true },
   footerDisclaimerEn: { label: "页脚免责声明（英文）", multiline: true },
+  // pricing
+  autoMarkupEnabled: {
+    label: "开启后台成本价自动加价",
+    hint: "在商品管理填写进货参考价或成本价时，自动按下方利润率计算前台售价",
+  },
+  markupPercent: {
+    label: "默认利润加价比例 (%)",
+    hint: "例如填 5 表示 成本价 × 1.05（精确向上取整至 0.01 元，确保至少赚取该比例利润）",
+  },
+  autoSyncEnabled: {
+    label: "开启后台定时自动跟价",
+    hint: "后台 Worker 定期从 AI价网拉取最新有货低价并自动按默认利润率调整售价",
+  },
+  syncIntervalHours: {
+    label: "自动跟价同步间隔（小时）",
+    hint: "推荐 3 小时同步一次，兼顾时效与稳定性",
+  },
+  maxChangePercent: {
+    label: "防错价波动熔断阈值 (%)",
+    hint: "上游单次涨跌幅超过此比例（默认 50%）时自动跳过，避免异常标价或错配档位影响售价",
+  },
+  updateSupplierLinks: {
+    label: "跟价时同步切换更低价货源店铺",
+    hint: "开启后若同档位出现更低价且有货的新店铺，自动同步更新对应 SKU 的进货链接",
+  },
   // remoteSetup
   enabled: { label: "启用此模块功能", hint: "关闭后前台不再展示对应入口或功能" },
   title: { label: "主标题文案", hint: "展示在 /remote-setup 二维码落地页顶部" },
@@ -148,6 +176,7 @@ export default function AdminSettingsPage() {
   const [revealSecrets, setRevealSecrets] = React.useState<Record<string, boolean>>({});
   const [saving, setSaving] = React.useState(false);
   const [testing, setTesting] = React.useState(false);
+  const [runningPricing, setRunningPricing] = React.useState<"syncNow" | "recalcAll" | null>(null);
   const [uploadingQr, setUploadingQr] = React.useState(false);
   const [msg, setMsg] = React.useState("");
   const [err, setErr] = React.useState("");
@@ -214,6 +243,35 @@ export default function AdminSettingsPage() {
       else setErr(d.message || d.error || "连通测试失败");
     } finally {
       setTesting(false);
+    }
+  }
+
+  async function runPricingAction(action: "syncNow" | "recalcAll") {
+    if (!settings) return;
+    setRunningPricing(action);
+    setMsg("");
+    setErr("");
+    try {
+      const payload: Record<string, unknown> = { action };
+      if (action === "recalcAll") {
+        payload.markupPercent = Number(settings.pricing?.markupPercent ?? 5);
+      }
+      const res = await fetch("/api/admin/pricing", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const d = await res.json();
+      if (res.ok && d.ok) {
+        if (d.pricing) {
+          setSettings((prev) => (prev ? { ...prev, pricing: d.pricing } : prev));
+        }
+        setMsg(d.pricing?.lastSyncSummary || "定价任务执行完成");
+      } else {
+        setErr(d.error || "执行失败");
+      }
+    } finally {
+      setRunningPricing(null);
     }
   }
 
@@ -306,6 +364,30 @@ export default function AdminSettingsPage() {
             <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">{activeTabMeta.desc}</p>
           </div>
 
+          {/* Pricing Auto-Sync Summary Banner */}
+          {activeTab === "pricing" && (
+            <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4 text-xs leading-relaxed text-zinc-700 space-y-1.5 dark:text-zinc-200">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                  自动加价与跟价引擎运行状态
+                </p>
+                <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                  最近同步:{" "}
+                  {cur.lastSyncAt
+                    ? new Date(String(cur.lastSyncAt)).toLocaleString("zh-CN", {
+                        timeZone: "Asia/Shanghai",
+                        hour12: false,
+                      })
+                    : "尚未同步"}
+                </span>
+              </div>
+              <p>{String(cur.lastSyncSummary || "尚未执行自动同步")}</p>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                在「商品管理」编辑单条 SKU 时勾选「锁定此规格」，即可让该规格不参与自动跟价与全站批量重算。
+              </p>
+            </div>
+          )}
+
           {/* Crypto Setup Tips Banner */}
           {activeTab === "cryptoPay" && (
             <div className="rounded-2xl border border-black/[0.08] bg-[#faf9f6] p-4 text-xs leading-relaxed text-zinc-600 space-y-1.5 dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-300">
@@ -376,7 +458,15 @@ export default function AdminSettingsPage() {
 
           {/* Friendly Chinese Form Fields */}
           <div className="space-y-5">
-            {Object.entries(cur).map(([field, val]) => {
+            {Object.entries(cur)
+              .filter(
+                ([field]) =>
+                  !(
+                    activeTab === "pricing" &&
+                    (field === "lastSyncAt" || field === "lastSyncSummary")
+                  )
+              )
+              .map(([field, val]) => {
               const meta = FIELD_META[field] ?? { label: field };
               const isSecret =
                 meta.secret ||
@@ -493,6 +583,28 @@ export default function AdminSettingsPage() {
               <Save className="h-4 w-4" />
               {saving ? "保存中..." : "保存此页设置"}
             </Button>
+            {activeTab === "pricing" && (
+              <>
+                <Button
+                  variant="outline"
+                  disabled={runningPricing !== null}
+                  onClick={() => void runPricingAction("syncNow")}
+                >
+                  <RefreshCw
+                    className={`h-4 w-4 ${runningPricing === "syncNow" ? "animate-spin" : ""}`}
+                  />
+                  {runningPricing === "syncNow" ? "同步中..." : "立即同步 AI价网低价"}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={runningPricing !== null}
+                  onClick={() => void runPricingAction("recalcAll")}
+                >
+                  <TrendingUp className="h-4 w-4" />
+                  {runningPricing === "recalcAll" ? "重算中..." : "按当前利润率重算全站售价"}
+                </Button>
+              </>
+            )}
             {activeTab === "yipay" && (
               <Button variant="outline" disabled={testing} onClick={() => void testIntegration("yipay")}>
                 测试易支付连接

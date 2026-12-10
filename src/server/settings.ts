@@ -1,5 +1,8 @@
 import { prisma } from "@/lib/prisma";
 import { redis } from "@/lib/redis";
+import type { PricingSettings } from "@/lib/supplier-sources";
+
+export type { PricingSettings };
 
 export interface SiteSettings {
   name: string;
@@ -90,6 +93,7 @@ export interface RemoteSetupSettings {
 
 export interface AllSettings {
   site: SiteSettings;
+  pricing: PricingSettings;
   yipay: YipaySettings;
   mockPay: MockPaySettings;
   cryptoPay: CryptoPaySettings;
@@ -110,6 +114,16 @@ export const DEFAULT_SETTINGS: AllSettings = {
     accentColor: "#10A37F",
     footerDisclaimer: "本站与 OpenAI / Anthropic / Google 等无官方关联",
     footerDisclaimerEn: "Not affiliated with OpenAI / Anthropic / Google",
+  },
+  pricing: {
+    autoMarkupEnabled: true,
+    markupPercent: 5,
+    autoSyncEnabled: true,
+    syncIntervalHours: 3,
+    maxChangePercent: 50,
+    updateSupplierLinks: true,
+    lastSyncAt: "",
+    lastSyncSummary: "尚未执行自动同步",
   },
   yipay: {
     enabled: false,
