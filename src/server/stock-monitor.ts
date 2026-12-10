@@ -56,21 +56,28 @@ interface AipriceEntry {
 
 const FULL_STOCK_LOCK_KEY = "ai_shop:stock:sync_lock";
 const STOCK_LOCK_TTL_SEC = 120;
+const AIPRICE_CACHE_KEY = "ai_shop:stock:aiprice_cache";
+const AIPRICE_CACHE_TTL_SEC = 1200;
+const AIPRICE_COOLDOWN_KEY = "ai_shop:stock:aiprice_429_cooldown";
+const AIPRICE_COOLDOWN_TTL_SEC = 1800;
 
-const KNOWN_AIPRICE_SHOP_PATHS = [
-  "/market/shop/ldxp-fdgawkls",
-  "/market/shop/ldxp-haozi719",
-  "/market/shop/ldxp-6yhgjopn",
-  "/market/shop/ldxp-m7tvrnha",
-  "/market/shop/ldxp-7kju4n9a",
-  "/market/shop/ldxp-aigptplus",
-  "/market/shop/ldxp-ixen9tks",
-  "/market/shop/ldxp-9vx65euh",
-  "/market/shop/ldxp-mengze",
-  "/market/shop/ldxp-dida",
-  "/market/shop/catfk-plus",
-  "/market/shop/catfk-888",
-];
+const URL_TO_AIPRICE_SHOP_PATH: Record<string, string> = {
+  "https://wzyp.cn/item/m29sx7": "/market/shop/ldxp-haozi719",
+  "https://wzyp.cn/item/32x6wv": "/market/shop/ldxp-6yhgjopn",
+  "https://wzyp.cn/item/5l7w4l": "/market/shop/ldxp-m7tvrnha",
+  "https://wzyp.cn/item/z1a8dd": "/market/shop/ldxp-7kju4n9a",
+  "https://wzyp.cn/item/nsiugy": "/market/shop/ldxp-aigptplus",
+  "https://wzyp.cn/item/jptnsw": "/market/shop/ldxp-ixen9tks",
+  "https://wzyp.cn/item/kzbean": "/market/shop/ldxp-9vx65euh",
+  "https://wzyp.cn/item/kh9to5": "/market/shop/ldxp-mengze",
+  "https://wzyp.cn/item/8jbjo7": "/market/shop/ldxp-fdgawkls",
+  "https://wzyp.cn/item/1lbjtd": "/market/shop/ldxp-fdgawkls",
+  "https://wzyp.cn/item/g79o4o": "/market/shop/ldxp-fdgawkls",
+  "https://wzyp.cn/item/s70j6m": "/market/shop/ldxp-fdgawkls",
+  "https://wzyp.cn/item/tidjyw": "/market/shop/ldxp-fdgawkls",
+  "https://wzyp.cn/item/bryyhi": "/market/shop/ldxp-fdgawkls",
+  "https://wzyp.cn/item/27y4i4": "/market/shop/ldxp-fdgawkls",
+};
 
 function normalizeSpecMatchText(raw: string): string {
   return raw
@@ -477,51 +484,80 @@ function parseAipriceShopProductsJson(html: string): Array<{
 
 async function buildAipriceStockIndex(opts: {
   fullScan: boolean;
-  targetUrls: Set<string>;
-  targetShopNames: Set<string>;
+  unresolvedUrls: Set<string>;
+  urlToShopName: Map<string, string>;
   compareUrls: Set<string>;
 }): Promise<Map<string, AipriceEntry>> {
   const stockByUrl = new Map<string, AipriceEntry>();
-  const discoveredShopPaths = new Set<string>();
-  const pagesToFetch = new Set<string>();
 
+  try {
+    const cached = await redis.get(AIPRICE_CACHE_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached) as Record<string, AipriceEntry>;
+      for (const [k, v] of Object.entries(parsed)) {
+        if (v && v.stockStatus) stockByUrl.set(k, v);
+      }
+      if (stockByUrl.size > 0) return stockByUrl;
+    }
+  } catch {
+    // Ignore cache read error
+  }
+
+  try {
+    const cooling = await redis.get(AIPRICE_COOLDOWN_KEY);
+    if (cooling) return stockByUrl;
+  } catch {
+    // Ignore Redis check error
+  }
+
+  let abortedBy429 = false;
+  function trigger429Cooldown() {
+    if (abortedBy429) return;
+    abortedBy429 = true;
+    console.warn("[StockMonitor] aiprice.club returned HTTP 429, enabling 30m cooldown");
+    void redis
+      .set(AIPRICE_COOLDOWN_KEY, "1", "EX", AIPRICE_COOLDOWN_TTL_SEC)
+      .catch(() => {});
+  }
+
+  const pagesToFetch = new Set<string>(["https://aiprice.club/"]);
   for (const cu of opts.compareUrls) {
     const p = normalizeComparePath(cu);
     if (p) pagesToFetch.add(`https://aiprice.club${p}`);
   }
 
-  const homeRes = await fetchTextSafe("https://aiprice.club/", undefined, 9000);
-  if (homeRes?.ok) {
-    const homeHtml = homeRes.text;
-    for (const m of homeHtml.matchAll(/<tr\b[^>]*data-px-row[^>]*>([\s\S]*?)<\/tr>/gi)) {
-      const row = m[1];
-      const hrefRaw = row.match(/<a\b[^>]*class="px-best"[^>]*href="([^"]+)"/i)?.[1];
-      const href = hrefRaw ? sanitizeHttpUrl(decodeHtml(hrefRaw)) : undefined;
-      const ok = /class="[^"]*px-badge\s+px-ok[^"]*"/i.test(row);
-      const no = /class="[^"]*px-badge\s+px-no[^"]*"/i.test(row);
-      if (href && (ok || no)) {
-        const prev = stockByUrl.get(href);
-        stockByUrl.set(href, {
-          stockStatus: prev?.stockStatus === "in_stock" || ok ? "in_stock" : "out_of_stock",
-          stockCount: prev?.stockStatus === "in_stock" || ok ? null : 0,
-        });
-      }
-    }
+  const shopPathByName = new Map<string, string>();
+  const rowMatchedShopPaths = new Set<string>();
 
-    if (opts.fullScan) {
-      for (const m of homeHtml.matchAll(/href="(\/market\/[^"#?]+)"/gi)) {
-        if (!m[1].startsWith("/market/shop/")) {
-          pagesToFetch.add(`https://aiprice.club${m[1]}`);
+  await mapWithConcurrency(Array.from(pagesToFetch), 2, 350, async (pageUrl) => {
+    if (abortedBy429) return;
+    const res = await fetchTextSafe(pageUrl, undefined, 9000);
+    if (!res) return;
+    if (res.status === 429) {
+      trigger429Cooldown();
+      return;
+    }
+    if (!res.ok) return;
+
+    if (pageUrl === "https://aiprice.club/") {
+      for (const m of res.text.matchAll(/<tr\b[^>]*data-px-row[^>]*>([\s\S]*?)<\/tr>/gi)) {
+        const row = m[1];
+        const hrefRaw = row.match(/<a\b[^>]*class="px-best"[^>]*href="([^"]+)"/i)?.[1];
+        const href = hrefRaw ? sanitizeHttpUrl(decodeHtml(hrefRaw)) : undefined;
+        const ok = /class="[^"]*px-badge\s+px-ok[^"]*"/i.test(row);
+        const no = /class="[^"]*px-badge\s+px-no[^"]*"/i.test(row);
+        if (href && (ok || no)) {
+          const prev = stockByUrl.get(href);
+          stockByUrl.set(href, {
+            stockStatus: prev?.stockStatus === "in_stock" || ok ? "in_stock" : "out_of_stock",
+            stockCount: prev?.stockStatus === "in_stock" || ok ? null : 0,
+          });
         }
       }
+      return;
     }
-  }
 
-  await mapWithConcurrency(Array.from(pagesToFetch), 6, 60, async (pageUrl) => {
-    const res = await fetchTextSafe(pageUrl, undefined, 9000);
-    if (!res?.ok) return;
     let currentShopPath: string | undefined;
-
     for (const m of res.text.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
       const row = m[1];
       const shopMatch =
@@ -530,11 +566,7 @@ async function buildAipriceStockIndex(opts: {
       if (shopMatch) {
         currentShopPath = shopMatch[1];
         const cleanName = stripTags(shopMatch[2]);
-        for (const ws of opts.targetShopNames) {
-          if (cleanName && ws && (cleanName === ws || cleanName.includes(ws) || ws.includes(cleanName))) {
-            discoveredShopPaths.add(currentShopPath);
-          }
-        }
+        if (cleanName) shopPathByName.set(cleanName, currentShopPath);
       }
 
       const hrefRaw =
@@ -542,8 +574,8 @@ async function buildAipriceStockIndex(opts: {
         row.match(/<a\b[^>]*href="([^"]+)"[^>]*class="cx-buy[^"]*"/i)?.[1];
       const href = hrefRaw ? sanitizeHttpUrl(decodeHtml(hrefRaw)) : undefined;
 
-      if (href && opts.targetUrls.has(href) && currentShopPath) {
-        discoveredShopPaths.add(currentShopPath);
+      if (href && opts.unresolvedUrls.has(href) && currentShopPath) {
+        rowMatchedShopPaths.add(currentShopPath);
       }
 
       const ok = /class="[^"]*cx-status\s+cx-ok[^"]*"/i.test(row);
@@ -560,15 +592,38 @@ async function buildAipriceStockIndex(opts: {
     }
   });
 
-  if (opts.fullScan || Array.from(opts.targetUrls).some((u) => u.includes("wzyp.cn") || u.includes("catfk.com"))) {
-    for (const kp of KNOWN_AIPRICE_SHOP_PATHS) {
-      discoveredShopPaths.add(kp);
+  if (abortedBy429) return stockByUrl;
+
+  const shopsToFetch = new Set<string>();
+  for (const url of opts.unresolvedUrls) {
+    if (stockByUrl.has(url)) continue;
+    const mapped = URL_TO_AIPRICE_SHOP_PATH[url];
+    if (mapped) {
+      shopsToFetch.add(mapped);
+      continue;
+    }
+    const shopName = opts.urlToShopName.get(url);
+    if (shopName) {
+      for (const [apName, apPath] of shopPathByName.entries()) {
+        if (apName === shopName || apName.includes(shopName) || shopName.includes(apName)) {
+          shopsToFetch.add(apPath);
+        }
+      }
     }
   }
+  for (const sp of rowMatchedShopPaths) {
+    shopsToFetch.add(sp);
+  }
 
-  await mapWithConcurrency(Array.from(discoveredShopPaths), 6, 50, async (shopPath) => {
+  await mapWithConcurrency(Array.from(shopsToFetch), 2, 350, async (shopPath) => {
+    if (abortedBy429) return;
     const res = await fetchTextSafe(`https://aiprice.club${shopPath}`, undefined, 9000);
-    if (!res?.ok) return;
+    if (!res) return;
+    if (res.status === 429) {
+      trigger429Cooldown();
+      return;
+    }
+    if (!res.ok) return;
 
     const jsonRows = parseAipriceShopProductsJson(res.text);
     for (const entry of jsonRows) {
@@ -609,6 +664,19 @@ async function buildAipriceStockIndex(opts: {
       }
     }
   });
+
+  if (opts.fullScan && !abortedBy429 && stockByUrl.size > 0) {
+    try {
+      await redis.set(
+        AIPRICE_CACHE_KEY,
+        JSON.stringify(Object.fromEntries(stockByUrl)),
+        "EX",
+        AIPRICE_CACHE_TTL_SEC
+      );
+    } catch {
+      // Ignore cache write errors
+    }
+  }
 
   return stockByUrl;
 }
@@ -699,11 +767,10 @@ export async function syncUpstreamStock(opts?: {
       },
     });
 
-    const targetUrls = new Set<string>();
     const directCandidateUrls = new Set<string>();
-    const targetShopNames = new Set<string>();
+    const urlToShopName = new Map<string, string>();
     const compareUrls = new Set<string>();
-    let needsAipriceIndex = fullScan;
+    const protectedUrls = new Set<string>();
 
     for (const p of products) {
       const meta = extractProductSourceMeta(p.supplierConfig);
@@ -713,12 +780,11 @@ export async function syncUpstreamStock(opts?: {
       for (const s of p.skus) {
         const resolved = resolveSkuSource(p.supplierConfig, s.id);
         if (!resolved.url) continue;
-        targetUrls.add(resolved.url);
-        if (resolved.shopName) targetShopNames.add(resolved.shopName);
+        if (resolved.shopName) urlToShopName.set(resolved.url, resolved.shopName);
         try {
           const host = new URL(resolved.url).hostname;
           if (isAipriceProtectedHost(host)) {
-            needsAipriceIndex = true;
+            protectedUrls.add(resolved.url);
           } else {
             directCandidateUrls.add(resolved.url);
           }
@@ -733,14 +799,19 @@ export async function syncUpstreamStock(opts?: {
       directResults.set(url, await probeDirectUrl(url));
     });
 
-    // Build Aiprice index if full scan, wzyp/catfk/cdstools present, or any direct probe failed
-    const hasMissingDirect = Array.from(directCandidateUrls).some((u) => !directResults.get(u));
+    const unresolvedUrls = new Set<string>(protectedUrls);
+    for (const url of directCandidateUrls) {
+      if (!directResults.get(url)) {
+        unresolvedUrls.add(url);
+      }
+    }
+
     const aipriceIndex =
-      needsAipriceIndex || hasMissingDirect
+      unresolvedUrls.size > 0
         ? await buildAipriceStockIndex({
             fullScan,
-            targetUrls,
-            targetShopNames,
+            unresolvedUrls,
+            urlToShopName,
             compareUrls,
           })
         : new Map<string, AipriceEntry>();
