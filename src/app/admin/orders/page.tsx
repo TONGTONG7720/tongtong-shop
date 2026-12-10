@@ -469,12 +469,13 @@ export default function AdminOrdersPage() {
                               href={src.url}
                               target="_blank"
                               rel="noreferrer noopener"
-                              title={src.note || src.url}
-                              className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                              title={[src.shopName, src.subVariant, src.note, src.url].filter(Boolean).join(" | ")}
+                              className="mt-1 inline-flex flex-wrap items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
                             >
-                              <Store className="h-3 w-3" />
+                              <Store className="h-3 w-3 shrink-0" />
                               去货源店铺拿货{src.shopName ? ` (${src.shopName})` : ""}
-                              <ExternalLink className="h-2.5 w-2.5" />
+                              {src.subVariant ? ` · 选规格: ${src.subVariant}` : ""}
+                              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                             </a>
                           );
                         })()}
@@ -723,6 +724,11 @@ export default function AdminOrdersPage() {
                           {activeOrderSource.costPrice && (
                             <span className="rounded-full bg-white/80 px-2 py-0.5 font-mono font-bold text-emerald-700 dark:bg-white/10 dark:text-emerald-300">
                               参考进货价 ¥{activeOrderSource.costPrice}
+                            </span>
+                          )}
+                          {activeOrderSource.subVariant && (
+                            <span className="rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-800 dark:text-emerald-200">
+                              选规格：{activeOrderSource.subVariant}
                             </span>
                           )}
                         </div>

@@ -37,6 +37,8 @@ export interface CheckoutSku {
 export function ProductCheckout({
   product,
   skus,
+  selectedSkuId: controlledSkuId,
+  onSelectSku,
   isLoggedIn,
   yipayEnabled,
   alipayEnabled,
@@ -56,6 +58,8 @@ export function ProductCheckout({
     formFields: ProductFormField[];
   };
   skus: CheckoutSku[];
+  selectedSkuId?: string;
+  onSelectSku?: (skuId: string) => void;
   isLoggedIn: boolean;
   yipayEnabled: boolean;
   alipayEnabled: boolean;
@@ -72,8 +76,24 @@ export function ProductCheckout({
   const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
 
-  const [selectedSkuId, setSelectedSkuId] = React.useState(skus[0]?.id ?? "");
-  const selectedSku = skus.find((s) => s.id === selectedSkuId) ?? skus[0];
+  const [internalSkuId, setInternalSkuId] = React.useState(skus[0]?.id ?? "");
+  const activeSkuId = controlledSkuId ?? internalSkuId;
+  const selectedSku = skus.find((s) => s.id === activeSkuId) ?? skus[0];
+
+  React.useEffect(() => {
+    if (controlledSkuId !== undefined) return;
+    if (!skus.some((s) => s.id === internalSkuId) && skus[0]?.id) {
+      setInternalSkuId(skus[0].id);
+    }
+  }, [controlledSkuId, internalSkuId, skus]);
+
+  function handleSelectSku(sku: CheckoutSku) {
+    if (controlledSkuId === undefined) {
+      setInternalSkuId(sku.id);
+    }
+    onSelectSku?.(sku.id);
+    setQuantity((q) => Math.max(sku.minQty, Math.min(sku.maxQty, q)));
+  }
 
   const [quantity, setQuantity] = React.useState(selectedSku?.minQty ?? 1);
   const [couponCode, setCouponCode] = React.useState("");
@@ -277,18 +297,15 @@ export function ProductCheckout({
                   type="button"
                   whileHover={prefersReducedMotion ? undefined : { y: -2 }}
                   whileTap={prefersReducedMotion ? undefined : { scale: 0.99 }}
-                  onClick={() => {
-                    setSelectedSkuId(sku.id);
-                    setQuantity((q) => Math.max(sku.minQty, Math.min(sku.maxQty, q)));
-                  }}
+                  onClick={() => handleSelectSku(sku)}
                   className={`relative flex flex-col items-start rounded-2xl border p-4 text-left transition-all duration-200 cursor-pointer ${
                     active
                       ? "border-[#09090b] bg-[#09090b] text-white shadow-[0_18px_36px_-18px_rgba(9,9,11,0.55)] dark:border-white dark:bg-white dark:text-[#09090b]"
                       : "border-black/[0.08] bg-[#faf9f6] text-[#09090b] hover:border-black/22 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-100 dark:hover:border-white/25"
                   }`}
                 >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="text-sm font-bold leading-snug">
+                  <div className="flex w-full items-start justify-between gap-2">
+                    <span className="min-w-0 flex-1 text-sm font-bold leading-snug break-words">
                       {isEn ? sku.nameEn : sku.name}
                     </span>
                     <span

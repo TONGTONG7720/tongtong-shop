@@ -628,7 +628,7 @@ export async function syncPricesFromAiprice(opts?: {
       for (let i = 0; i < p.skus.length; i++) {
         const s = p.skus[i];
         const src = nextMeta.skuSources?.[s.id];
-        if (src?.locked) {
+        if (src?.locked || src?.subVariant) {
           skippedLocked++;
           continue;
         }
@@ -704,6 +704,7 @@ export async function syncPricesFromAiprice(opts?: {
               ? chosen.shopName
               : src?.shopName ?? chosen.shopName,
             costPrice: newCost,
+            ...(src?.subVariant ? { subVariant: src.subVariant } : {}),
             ...(src?.note ? { note: src.note } : {}),
             ...(src?.locked ? { locked: true } : {}),
             lastSyncedAt: nowIso,

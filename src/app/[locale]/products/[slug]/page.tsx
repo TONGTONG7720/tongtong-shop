@@ -7,8 +7,7 @@ import { getCurrentUser } from "@/server/auth";
 import { getAvailableCryptoChannels } from "@/server/payments/crypto";
 import { getSetting, isMockPayAvailable } from "@/server/settings";
 import { Link } from "@/i18n/navigation";
-import { ProductDetailShowcase } from "@/components/product-detail-showcase";
-import { ProductCheckout } from "@/components/product-checkout";
+import { ProductDetailWorkspace } from "@/components/product-detail-workspace";
 import type { ProductFormField } from "@/server/orders";
 
 export const dynamic = "force-dynamic";
@@ -136,48 +135,34 @@ export default async function ProductDetailPage({
         </div>
       </div>
 
-      {/* Main 12-Col Split Layout */}
-      <div className="grid gap-7 lg:grid-cols-12 items-start">
-        <div className="min-w-0 lg:col-span-6">
-          <ProductDetailShowcase
-            locale={locale}
-            product={{
-              name: product.name,
-              nameEn: product.nameEn,
-              brand: product.brand,
-              description: product.description,
-              descriptionEn: product.descriptionEn,
-              tutorial: product.tutorial,
-              deliveryType: product.deliveryType,
-            }}
-            categoryName={categoryName}
-            deliveryLabel={td(product.deliveryType)}
-          />
-        </div>
-
-        <div className="min-w-0 lg:col-span-6 lg:sticky lg:top-24">
-          <ProductCheckout
-            product={{
-              id: product.id,
-              name: product.name,
-              nameEn: product.nameEn,
-              deliveryType: product.deliveryType,
-              requireLogin: product.requireLogin,
-              formFields,
-            }}
-            skus={skus}
-            isLoggedIn={Boolean(user)}
-            yipayEnabled={yipay.enabled}
-            alipayEnabled={yipay.alipayEnabled}
-            wxpayEnabled={yipay.wxpayEnabled}
-            usdtTrc20Enabled={cryptoChannels.usdtTrc20}
-            usdtBep20Enabled={cryptoChannels.usdtBep20}
-            usdtRate={cryptoPay.usdtRate}
-            mockPayAvailable={isMockPayAvailable(mockPay)}
-            renewSeatId={renewSeatId}
-          />
-        </div>
-      </div>
+      {/* Main 12-Col Split Layout with live SKU <-> Purchase Details Sync */}
+      <ProductDetailWorkspace
+        locale={locale}
+        product={{
+          id: product.id,
+          name: product.name,
+          nameEn: product.nameEn,
+          brand: product.brand,
+          description: product.description,
+          descriptionEn: product.descriptionEn,
+          tutorial: product.tutorial,
+          deliveryType: product.deliveryType,
+          requireLogin: product.requireLogin,
+          formFields,
+        }}
+        categoryName={categoryName}
+        deliveryLabel={td(product.deliveryType)}
+        skus={skus}
+        isLoggedIn={Boolean(user)}
+        yipayEnabled={yipay.enabled}
+        alipayEnabled={yipay.alipayEnabled}
+        wxpayEnabled={yipay.wxpayEnabled}
+        usdtTrc20Enabled={cryptoChannels.usdtTrc20}
+        usdtBep20Enabled={cryptoChannels.usdtBep20}
+        usdtRate={cryptoPay.usdtRate}
+        mockPayAvailable={isMockPayAvailable(mockPay)}
+        renewSeatId={renewSeatId}
+      />
     </div>
   );
 }

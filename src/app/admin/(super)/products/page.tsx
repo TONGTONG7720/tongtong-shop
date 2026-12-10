@@ -134,6 +134,7 @@ export default function AdminProductsPage() {
     sourceShopName: string;
     sourceUrl: string;
     sourceCostPrice: string;
+    sourceSubVariant: string;
     sourceNote: string;
     sourceLocked: boolean;
   }>({
@@ -145,6 +146,7 @@ export default function AdminProductsPage() {
     sourceShopName: "",
     sourceUrl: "",
     sourceCostPrice: "",
+    sourceSubVariant: "",
     sourceNote: "",
     sourceLocked: false,
   });
@@ -439,6 +441,7 @@ export default function AdminProductsPage() {
       sourceShopName: exactSource?.shopName ?? "",
       sourceUrl: exactSource?.url ?? "",
       sourceCostPrice: exactSource?.costPrice ?? "",
+      sourceSubVariant: exactSource?.subVariant ?? "",
       sourceNote: exactSource?.note ?? "",
       sourceLocked: exactSource?.locked === true,
     });
@@ -492,6 +495,7 @@ export default function AdminProductsPage() {
               url: effectiveSourceUrl,
               shopName: skuEditDraft.sourceShopName.trim() || undefined,
               costPrice: skuEditDraft.sourceCostPrice.trim() || undefined,
+              subVariant: skuEditDraft.sourceSubVariant.trim() || undefined,
               note: skuEditDraft.sourceNote.trim() || undefined,
               locked: skuEditDraft.sourceLocked,
             }
@@ -1222,6 +1226,21 @@ export default function AdminProductsPage() {
                             </div>
                             <div className="sm:col-span-2 space-y-1">
                               <label className="text-[11px] font-semibold text-zinc-500">
+                                货源子规格（防误跟价）
+                              </label>
+                              <Input
+                                placeholder="如 5x成品(只能网页版)"
+                                value={skuEditDraft.sourceSubVariant}
+                                onChange={(e) =>
+                                  setSkuEditDraft((d) => ({
+                                    ...d,
+                                    sourceSubVariant: e.target.value,
+                                  }))
+                                }
+                              />
+                            </div>
+                            <div className="sm:col-span-12 space-y-1">
+                              <label className="text-[11px] font-semibold text-zinc-500">
                                 货源备注（选填）
                               </label>
                               <Input
@@ -1310,7 +1329,7 @@ export default function AdminProductsPage() {
                                 target="_blank"
                                 rel="noreferrer noopener"
                                 title={
-                                  [resolved.shopName, resolved.note, resolved.url]
+                                  [resolved.shopName, resolved.subVariant, resolved.note, resolved.url]
                                     .filter(Boolean)
                                     .join(" | ")
                                 }
@@ -1342,6 +1361,9 @@ export default function AdminProductsPage() {
                             <span className="inline-flex items-center rounded-full border border-black/[0.08] bg-black/[0.03] px-2.5 py-0.5 text-[11px] text-zinc-400 dark:border-white/10 dark:bg-white/[0.04]">
                               未绑货源链接
                             </span>
+                          )}
+                          {resolved.subVariant && (
+                            <Badge variant="outline">选规格: {resolved.subVariant}</Badge>
                           )}
                           {resolved.locked && (
                             <Badge variant="outline">

@@ -18,6 +18,7 @@ export interface SkuSourceLink {
   url: string;
   shopName?: string;
   costPrice?: string;
+  subVariant?: string;
   note?: string;
   locked?: boolean;
   lastSyncedAt?: string;
@@ -34,6 +35,7 @@ export interface ResolvedSkuSource {
   url?: string;
   shopName?: string;
   costPrice?: string;
+  subVariant?: string;
   note?: string;
   compareUrl?: string;
   locked?: boolean;
@@ -68,6 +70,7 @@ function sanitizeSkuSourceLink(raw: unknown): SkuSourceLink | undefined {
 
   const shopName = trimOptionalText(raw.shopName);
   const costPrice = trimOptionalText(raw.costPrice);
+  const subVariant = trimOptionalText(raw.subVariant);
   const note = trimOptionalText(raw.note);
   const locked = raw.locked === true;
   const lastSyncedAt = trimOptionalText(raw.lastSyncedAt);
@@ -76,6 +79,7 @@ function sanitizeSkuSourceLink(raw: unknown): SkuSourceLink | undefined {
     url,
     ...(shopName ? { shopName } : {}),
     ...(costPrice ? { costPrice } : {}),
+    ...(subVariant ? { subVariant } : {}),
     ...(note ? { note } : {}),
     ...(locked ? { locked: true } : {}),
     ...(lastSyncedAt ? { lastSyncedAt } : {}),
@@ -174,6 +178,7 @@ export function resolveSkuSource(
       url: exact.url,
       shopName: exact.shopName ?? meta.defaultShopName,
       costPrice: exact.costPrice,
+      subVariant: exact.subVariant,
       note: exact.note,
       compareUrl: meta.compareUrl,
       locked: exact.locked === true,

@@ -281,6 +281,194 @@ curl --socks5 user:pass@ip:port https://ipinfo.io/json`,
 };
 
 type GuideTabKey = "steps" | "specs" | "safety";
+type DetailSectionFilter = "all" | 0 | 1 | 2;
+
+type DetailBlock =
+  | { type: "quote"; text: string }
+  | { type: "subheading"; text: string }
+  | { type: "callout"; tone: "warn" | "ok" | "bad" | "info" | "neutral"; text: string }
+  | { type: "steps"; items: string[] }
+  | { type: "table"; headers: string[]; rows: string[][] }
+  | { type: "paragraph"; text: string };
+
+interface ParsedDetailSection {
+  title: string;
+  blocks: DetailBlock[];
+}
+
+function normalizeSpecKey(raw: string): string {
+  return raw
+    .replace(/[\s·｜|（）()【】\[\]`*_¥￥]/g, "")
+    .toLowerCase();
+}
+
+function detectCalloutTone(text: string): "warn" | "ok" | "bad" | "info" | "neutral" {
+  const trimmed = text.trim();
+  if (trimmed.startsWith("⚠️") || trimmed.startsWith("⚠")) return "warn";
+  if (trimmed.startsWith("✅") || trimmed.startsWith("✓")) return "ok";
+  if (trimmed.startsWith("❌") || trimmed.startsWith("🚫") || trimmed.startsWith("✘")) return "bad";
+  if (
+    trimmed.startsWith("⏳") ||
+    trimmed.startsWith("🧊") ||
+    trimmed.startsWith("📦") ||
+    trimmed.startsWith("⏱") ||
+    trimmed.startsWith("📌") ||
+    trimmed.startsWith("🔒")
+  ) {
+    return "info";
+  }
+  return "neutral";
+}
+
+function splitTableRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  return trimmed.split("|").map((cell) => cell.trim());
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  const trimmed = line.trim();
+  return /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/.test(trimmed);
+}
+
+function parseDetailBlocks(lines: string[]): DetailBlock[] {
+  const blocks: DetailBlock[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (!line) {
+      i++;
+      continue;
+    }
+
+    if (line.startsWith(">")) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && lines[i].trim().startsWith(">")) {
+        quoteLines.push(lines[i].trim().replace(/^>\s*/, ""));
+        i++;
+      }
+      blocks.push({ type: "quote", text: quoteLines.join(" ") });
+      continue;
+    }
+
+    if (line.startsWith("### ")) {
+      blocks.push({ type: "subheading", text: line.replace(/^###\s+/, "").trim() });
+      i++;
+      continue;
+    }
+
+    // GFM Table
+    if (
+      line.includes("|") &&
+      i + 1 < lines.length &&
+      isTableSeparatorLine(lines[i + 1])
+    ) {
+      const headers = splitTableRow(lines[i]);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length) {
+        const rowLine = lines[i].trim();
+        if (!rowLine || !rowLine.includes("|")) break;
+        const cells = splitTableRow(rowLine);
+        while (cells.length < headers.length) cells.push("");
+        rows.push(cells.slice(0, headers.length));
+        i++;
+      }
+      if (headers.length > 0 && rows.length > 0) {
+        blocks.push({ type: "table", headers, rows });
+      }
+      continue;
+    }
+
+    // Bullet / callout line
+    if (/^[-•]\s+/.test(line)) {
+      const content = line.replace(/^[-•]\s+/, "").trim();
+      blocks.push({
+        type: "callout",
+        tone: detectCalloutTone(content),
+        text: content,
+      });
+      i++;
+      continue;
+    }
+
+    // Numbered steps
+    if (/^\d+[\.\、\)]\s+/.test(line)) {
+      const stepItems: string[] = [];
+      while (i < lines.length && /^\d+[\.\、\)]\s+/.test(lines[i].trim())) {
+        stepItems.push(lines[i].trim().replace(/^\d+[\.\、\)]\s+/, ""));
+        i++;
+      }
+      blocks.push({ type: "steps", items: stepItems });
+      continue;
+    }
+
+    blocks.push({ type: "paragraph", text: line });
+    i++;
+  }
+
+  return blocks;
+}
+
+function parseStructuredPurchaseDetails(
+  raw: string | null | undefined
+): ParsedDetailSection[] {
+  if (!raw || !/^##\s+/m.test(raw)) return [];
+  const sections: ParsedDetailSection[] = [];
+  const rawLines = raw.split(/\r?\n/);
+
+  let currentTitle: string | null = null;
+  let currentLines: string[] = [];
+
+  for (const line of rawLines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("## ")) {
+      if (currentTitle !== null) {
+        sections.push({
+          title: currentTitle,
+          blocks: parseDetailBlocks(currentLines),
+        });
+      }
+      currentTitle = trimmed.replace(/^##\s+/, "").trim();
+      currentLines = [];
+    } else if (currentTitle !== null) {
+      currentLines.push(line);
+    }
+  }
+
+  if (currentTitle !== null) {
+    sections.push({
+      title: currentTitle,
+      blocks: parseDetailBlocks(currentLines),
+    });
+  }
+
+  return sections;
+}
+
+function renderInlineMarkdown(text: string): React.ReactNode {
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+      return (
+        <code
+          key={idx}
+          className="mx-0.5 rounded-md border border-black/[0.08] bg-white px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#09090b] dark:border-white/15 dark:bg-white/10 dark:text-zinc-100"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
+      return (
+        <strong key={idx} className="font-bold text-[#09090b] dark:text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
 
 function parseTutorialSteps(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -296,6 +484,9 @@ export function ProductDetailShowcase({
   product,
   categoryName,
   deliveryLabel,
+  skus = [],
+  selectedSkuId,
+  onSelectSku,
 }: {
   locale: string;
   product: {
@@ -309,12 +500,21 @@ export function ProductDetailShowcase({
   };
   categoryName: string;
   deliveryLabel: string;
+  skus?: Array<{
+    id: string;
+    name: string;
+    nameEn: string;
+    price: string;
+  }>;
+  selectedSkuId?: string;
+  onSelectSku?: (skuId: string) => void;
 }) {
   const isEn = locale === "en";
   const prefersReducedMotion = useReducedMotion();
 
   const [activeTab, setActiveTab] = React.useState<GuideTabKey>("steps");
-  const [checkedSteps, setCheckedSteps] = React.useState<Record<number, boolean>>({});
+  const [sectionFilter, setSectionFilter] = React.useState<DetailSectionFilter>("all");
+  const [checkedSteps, setCheckedSteps] = React.useState<Record<string, boolean>>({});
   const [copiedCmd, setCopiedCmd] = React.useState(false);
 
   // Subtle 3D interactive tilt & specular light on the hero product card
@@ -351,8 +551,28 @@ export function ProductDetailShowcase({
       : BRAND_PLAYBOOKS.openai);
 
   const cleanDesc = (isEn ? product.descriptionEn : product.description).replaceAll("**", "");
+  const structuredSections = React.useMemo(
+    () => parseStructuredPurchaseDetails(product.tutorial),
+    [product.tutorial]
+  );
   const tutorialSteps = parseTutorialSteps(product.tutorial);
-  const completedCount = tutorialSteps.filter((_, i) => checkedSteps[i]).length;
+  const completedCount = tutorialSteps.filter((_, i) => checkedSteps[`legacy-${i}`]).length;
+  const activeSku = skus.find((s) => s.id === selectedSkuId) ?? skus[0];
+
+  function matchRowToSku(firstCell: string) {
+    const cleanCell = normalizeSpecKey(firstCell.replace(/\*\*/g, "").replace(/`/g, ""));
+    if (!cleanCell || skus.length === 0) return undefined;
+    const exact = skus.find((s) => normalizeSpecKey(s.name) === cleanCell);
+    if (exact) return exact;
+    return skus.find((s) => {
+      const normSku = normalizeSpecKey(s.name);
+      return (
+        normSku.length >= 4 &&
+        cleanCell.length >= 4 &&
+        (normSku.includes(cleanCell) || cleanCell.includes(normSku))
+      );
+    });
+  }
 
   async function handleCopyCmd() {
     try {
@@ -488,13 +708,332 @@ export function ProductDetailShowcase({
         </motion.div>
       </div>
 
-      {/* 2. Rich Interactive 3-Tab Product Manual, 2026 Specs & Precautions Workbench */}
-      <motion.div
-        initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.48, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-        className="overflow-hidden rounded-[26px] border border-black/[0.08] bg-white shadow-[0_20px_50px_-30px_rgba(9,9,11,0.14)] dark:border-white/10 dark:bg-[#10121a]"
-      >
+      {/* 2. Image-3-Style 3-Part Purchase Details Workbench (or legacy 3-tab fallback) */}
+      {structuredSections.length > 0 ? (
+        <motion.div
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.48, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+          className="overflow-hidden rounded-[26px] border border-black/[0.08] bg-white shadow-[0_20px_50px_-30px_rgba(9,9,11,0.14)] dark:border-white/10 dark:bg-[#10121a]"
+        >
+          {/* Overview Directory + Section Pills */}
+          <div className="border-b border-black/[0.06] bg-[#faf9f6] p-4 sm:p-5 space-y-3.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-[#09090b] text-white dark:bg-white dark:text-[#09090b]">
+                  <BookOpen className="h-3.5 w-3.5" />
+                </span>
+                <span className="text-xs font-extrabold tracking-tight text-[#09090b] dark:text-white">
+                  {isEn ? "Purchase Guide & SKU Matrix" : "购买详情 · 按顺序看完这三块就够了"}
+                </span>
+              </div>
+              {activeSku && (
+                <span className="max-w-full truncate rounded-full border border-black/[0.08] bg-white px-2.5 py-0.5 text-[10px] font-semibold text-zinc-600 dark:border-white/12 dark:bg-white/[0.06] dark:text-zinc-300">
+                  已选：{activeSku.name}
+                </span>
+              )}
+            </div>
+
+            {/* Filter Pills */}
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: "all" as const, label: isEn ? "All Details" : "全部详情" },
+                ...structuredSections.slice(0, 3).map((sec, idx) => ({
+                  id: idx as 0 | 1 | 2,
+                  label: sec.title.replace(/[？?]$/, ""),
+                })),
+              ].map((pill) => {
+                const isActive = sectionFilter === pill.id;
+                return (
+                  <button
+                    key={String(pill.id)}
+                    type="button"
+                    onClick={() => setSectionFilter(pill.id)}
+                    className={`rounded-xl px-3 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                      isActive
+                        ? "bg-[#09090b] text-white shadow-xs dark:bg-white dark:text-[#09090b]"
+                        : "border border-black/[0.08] bg-white text-zinc-600 hover:border-black/25 hover:text-[#09090b] dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300"
+                    }`}
+                  >
+                    {pill.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* 3-Part Summary Strip (modeled on Image 3 header box) */}
+            <div className="grid gap-1.5 rounded-2xl border border-black/[0.06] bg-white p-3 text-[11px] dark:border-white/[0.08] dark:bg-white/[0.03]">
+              {structuredSections.slice(0, 3).map((sec, idx) => {
+                const quoteBlock = sec.blocks.find((b) => b.type === "quote");
+                const tagColor =
+                  idx === 0
+                    ? "bg-sky-500/12 text-sky-700 dark:text-sky-300"
+                    : idx === 1
+                      ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                      : "bg-rose-500/12 text-rose-700 dark:text-rose-300";
+                return (
+                  <button
+                    key={sec.title}
+                    type="button"
+                    onClick={() => setSectionFilter(idx as 0 | 1 | 2)}
+                    className="flex flex-wrap items-baseline gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-[#faf9f6] cursor-pointer dark:hover:bg-white/[0.04]"
+                  >
+                    <span className={`shrink-0 rounded-md px-2 py-0.5 font-bold ${tagColor}`}>
+                      {sec.title}
+                    </span>
+                    <span className="text-zinc-600 dark:text-zinc-300">
+                      {quoteBlock && quoteBlock.type === "quote"
+                        ? quoteBlock.text
+                        : idx === 0
+                          ? "买到什么、特殊要求、各规格区别对照"
+                          : idx === 1
+                            ? "发货格式、激活使用步骤与常见验证处理"
+                            : "保什么、不保什么、本站工单售后标准"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Structured Sections Body */}
+          <div className="divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+            {structuredSections.map((sec, secIdx) => {
+              if (sectionFilter !== "all" && sectionFilter !== secIdx) return null;
+
+              const headerBadgeCls =
+                secIdx === 0
+                  ? "bg-[#09090b] text-white dark:bg-white dark:text-[#09090b]"
+                  : secIdx === 1
+                    ? "bg-emerald-600 text-white"
+                    : "bg-zinc-800 text-white dark:bg-zinc-200 dark:text-[#09090b]";
+
+              return (
+                <div key={sec.title} className="p-4 sm:p-6 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`inline-flex h-6 min-w-6 items-center justify-center rounded-lg px-2 font-mono text-[11px] font-bold ${headerBadgeCls}`}
+                      >
+                        0{secIdx + 1}
+                      </span>
+                      <h3 className="text-sm font-extrabold tracking-tight text-[#09090b] sm:text-base dark:text-white">
+                        {sec.title}
+                      </h3>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {sec.blocks.map((block, bIdx) => {
+                      if (block.type === "quote") {
+                        return (
+                          <p
+                            key={bIdx}
+                            className="rounded-xl border-l-2 border-[#09090b]/40 bg-[#faf9f6] px-3.5 py-2 text-xs font-medium text-zinc-600 dark:border-white/30 dark:bg-white/[0.03] dark:text-zinc-300"
+                          >
+                            {renderInlineMarkdown(block.text)}
+                          </p>
+                        );
+                      }
+
+                      if (block.type === "subheading") {
+                        return (
+                          <h4
+                            key={bIdx}
+                            className="pt-1 text-xs font-extrabold text-[#09090b] dark:text-white"
+                          >
+                            {block.text}
+                          </h4>
+                        );
+                      }
+
+                      if (block.type === "callout") {
+                        const toneCls =
+                          block.tone === "warn"
+                            ? "border-amber-500/30 bg-amber-500/[0.07] text-amber-950 dark:text-amber-100"
+                            : block.tone === "ok"
+                              ? "border-emerald-500/30 bg-emerald-500/[0.07] text-emerald-950 dark:text-emerald-100"
+                              : block.tone === "bad"
+                                ? "border-rose-500/30 bg-rose-500/[0.07] text-rose-950 dark:text-rose-100"
+                                : block.tone === "info"
+                                  ? "border-sky-500/25 bg-sky-500/[0.06] text-zinc-800 dark:text-zinc-100"
+                                  : "border-black/[0.07] bg-[#faf9f6] text-zinc-700 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-zinc-200";
+
+                        return (
+                          <div
+                            key={bIdx}
+                            className={`rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed ${toneCls}`}
+                          >
+                            {renderInlineMarkdown(block.text)}
+                          </div>
+                        );
+                      }
+
+                      if (block.type === "steps") {
+                        return (
+                          <div key={bIdx} className="space-y-2">
+                            {block.items.map((stepText, sIdx) => {
+                              const stepKey = `${secIdx}-${bIdx}-${sIdx}`;
+                              const done = Boolean(checkedSteps[stepKey]);
+                              return (
+                                <button
+                                  key={stepKey}
+                                  type="button"
+                                  onClick={() =>
+                                    setCheckedSteps((prev) => ({
+                                      ...prev,
+                                      [stepKey]: !prev[stepKey],
+                                    }))
+                                  }
+                                  className={`flex w-full items-start gap-3 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                                    done
+                                      ? "border-[#09090b]/25 bg-[#f4f2ec] dark:border-white/25 dark:bg-white/[0.06]"
+                                      : "border-black/[0.06] bg-[#faf9f6] hover:border-black/15 hover:bg-white dark:border-white/[0.07] dark:bg-white/[0.025]"
+                                  }`}
+                                >
+                                  <span
+                                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold transition-colors ${
+                                      done
+                                        ? "bg-[#09090b] text-white dark:bg-white dark:text-[#09090b]"
+                                        : "border border-black/15 bg-white text-[#09090b] dark:border-white/20 dark:bg-white/10 dark:text-zinc-200"
+                                    }`}
+                                  >
+                                    {done ? <Check className="h-3 w-3" /> : `0${sIdx + 1}`}
+                                  </span>
+                                  <span
+                                    className={`text-xs leading-relaxed ${
+                                      done
+                                        ? "text-zinc-500 line-through dark:text-zinc-400"
+                                        : "text-zinc-700 dark:text-zinc-200"
+                                    }`}
+                                  >
+                                    {renderInlineMarkdown(stepText)}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      }
+
+                      if (block.type === "table") {
+                        const isSkuSpecTable =
+                          /规格|套餐|SKU/i.test(block.headers[0] ?? "") && skus.length > 0;
+
+                        return (
+                          <div
+                            key={bIdx}
+                            className="overflow-x-auto rounded-2xl border border-black/[0.08] bg-white dark:border-white/10 dark:bg-[#0d0f16]"
+                          >
+                            <table className="w-full min-w-[460px] border-collapse text-left text-xs">
+                              <thead>
+                                <tr className="border-b border-black/[0.07] bg-[#f4f2ec] text-[11px] font-bold text-[#09090b] dark:border-white/10 dark:bg-white/[0.06] dark:text-zinc-100">
+                                  {block.headers.map((h, hIdx) => (
+                                    <th key={hIdx} className="px-3 py-2.5 whitespace-nowrap">
+                                      {h}
+                                    </th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-black/[0.06] dark:divide-white/[0.07]">
+                                {block.rows.map((row, rIdx) => {
+                                  const matchedSku = isSkuSpecTable
+                                    ? matchRowToSku(row[0] ?? "")
+                                    : undefined;
+                                  const isSelectedRow = Boolean(
+                                    matchedSku && activeSku && matchedSku.id === activeSku.id
+                                  );
+
+                                  return (
+                                    <tr
+                                      key={rIdx}
+                                      onClick={
+                                        matchedSku && onSelectSku
+                                          ? () => onSelectSku(matchedSku.id)
+                                          : undefined
+                                      }
+                                      className={`transition-colors ${
+                                        matchedSku && onSelectSku ? "cursor-pointer" : ""
+                                      } ${
+                                        isSelectedRow
+                                          ? "bg-emerald-500/[0.09] dark:bg-emerald-500/[0.14]"
+                                          : matchedSku && onSelectSku
+                                            ? "hover:bg-[#faf9f6] dark:hover:bg-white/[0.03]"
+                                            : ""
+                                      }`}
+                                    >
+                                      {row.map((cell, cIdx) => (
+                                        <td
+                                          key={cIdx}
+                                          className={`px-3 py-2.5 align-top leading-relaxed ${
+                                            cIdx === 0
+                                              ? "font-semibold text-[#09090b] dark:text-white"
+                                              : "text-zinc-600 dark:text-zinc-300"
+                                          }`}
+                                        >
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span>{renderInlineMarkdown(cell)}</span>
+                                            {cIdx === 0 && isSelectedRow && (
+                                              <span className="inline-flex shrink-0 items-center rounded-full bg-[#09090b] px-2 py-0.5 font-mono text-[10px] font-bold text-white dark:bg-white dark:text-[#09090b]">
+                                                当前已选
+                                              </span>
+                                            )}
+                                          </div>
+                                        </td>
+                                      ))}
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <p
+                          key={bIdx}
+                          className="text-xs leading-relaxed text-zinc-700 dark:text-zinc-300"
+                        >
+                          {renderInlineMarkdown(block.text)}
+                        </p>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Bottom Unified Site After-Sales & Remote Setup CTA */}
+          <div className="grid gap-2.5 border-t border-black/[0.06] bg-[#faf9f6] p-4 sm:grid-cols-2 sm:p-5 dark:border-white/[0.08] dark:bg-white/[0.02]">
+            <Link
+              href="/tickets/new"
+              className="flex items-center justify-between rounded-2xl border border-black/10 bg-white px-4 py-3 text-xs font-bold text-[#09090b] transition-colors hover:border-black/25 dark:border-white/12 dark:bg-white/[0.05] dark:text-white"
+            >
+              <span>{isEn ? "Submit After-Sales Ticket" : "需要售后？提交本站售后工单"}</span>
+              <ArrowUpRight className="h-4 w-4 shrink-0" />
+            </Link>
+            <Link
+              href="/remote-setup"
+              className="flex items-center justify-between rounded-2xl border border-black/10 bg-[#f4f2ec] px-4 py-3 text-xs font-bold text-[#09090b] transition-colors hover:bg-[#eae6dc] dark:border-white/12 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white/10"
+            >
+              <span>
+                {isEn
+                  ? "Need live help? Book free 1v1 setup"
+                  : "遇到环境配置问题？预约免费 1v1 远程"}
+              </span>
+              <ArrowUpRight className="h-4 w-4 shrink-0" />
+            </Link>
+          </div>
+        </motion.div>
+      ) : (
+        <motion.div
+          initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.48, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
+          className="overflow-hidden rounded-[26px] border border-black/[0.08] bg-white shadow-[0_20px_50px_-30px_rgba(9,9,11,0.14)] dark:border-white/10 dark:bg-[#10121a]"
+        >
         {/* Tab Bar with Framer Motion Sliding Pill */}
         <div className="border-b border-black/[0.06] bg-[#faf9f6] p-2 sm:p-2.5 dark:border-white/[0.08] dark:bg-white/[0.02]">
           <div className="grid grid-cols-3 gap-1 sm:gap-1.5">
@@ -565,13 +1104,16 @@ export function ProductDetailShowcase({
                         "如遇网络或配置问题，点击免费远程协助由工程师 1 对 1 调通。",
                       ]
                   ).map((stepText, idx) => {
-                    const done = Boolean(checkedSteps[idx]);
+                    const done = Boolean(checkedSteps[`legacy-${idx}`]);
                     return (
                       <button
                         key={idx}
                         type="button"
                         onClick={() =>
-                          setCheckedSteps((prev) => ({ ...prev, [idx]: !prev[idx] }))
+                          setCheckedSteps((prev) => ({
+                            ...prev,
+                            [`legacy-${idx}`]: !prev[`legacy-${idx}`],
+                          }))
                         }
                         className={`flex w-full items-start gap-3 rounded-2xl border p-3.5 text-left transition-all cursor-pointer ${
                           done
@@ -708,6 +1250,7 @@ export function ProductDetailShowcase({
           </AnimatePresence>
         </div>
       </motion.div>
+      )}
     </div>
   );
 }
