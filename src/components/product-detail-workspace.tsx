@@ -47,7 +47,9 @@ export function ProductDetailWorkspace({
   mockPayAvailable: boolean;
   renewSeatId?: string | null;
 }) {
-  const [selectedSkuId, setSelectedSkuId] = React.useState(skus[0]?.id ?? "");
+  const [selectedSkuId, setSelectedSkuId] = React.useState(
+    () => skus.find((s) => s.stockCount === null || s.stockCount > 0)?.id ?? skus[0]?.id ?? ""
+  );
 
   React.useEffect(() => {
     if (!skus.some((s) => s.id === selectedSkuId) && skus[0]?.id) {
@@ -76,6 +78,7 @@ export function ProductDetailWorkspace({
             name: s.name,
             nameEn: s.nameEn,
             price: s.price,
+            stockCount: s.stockCount,
           }))}
           selectedSkuId={selectedSkuId}
           onSelectSku={setSelectedSkuId}

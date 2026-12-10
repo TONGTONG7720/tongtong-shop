@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { Prisma, prisma, type Order } from "@/lib/prisma";
+import { resolveSkuSource } from "@/lib/supplier-sources";
 import { getSetting } from "@/server/settings";
 import { calculateOrderPricing } from "@/server/pricing";
 import { createCommissionForCompletedOrder, resolveAffiliateAgent } from "@/server/affiliate";
@@ -121,7 +122,16 @@ export async function createOrder(params: {
     affCookieCode: params.affCookieCode,
   });
 
-  const affSettings = await getSetting("affiliate");
+  const [affSettings, pricingSettings] = await Promise.all([
+    getSetting("affiliate"),
+    getSetting("pricing"),
+  ]);
+  if (pricingSettings.autoSyncSkuStock && sku.product.deliveryType === "MANUAL") {
+    const skuSource = resolveSkuSource(sku.product.supplierConfig, sku.id);
+    if (skuSource.stockStatus === "out_of_stock") {
+      throw new OrderError("该规格当前暂时缺货，请切换其他有货规格或稍后再试", "OUT_OF_STOCK", 409);
+    }
+  }
   const now = new Date();
   const expiresAt = new Date(now.getTime() + affSettings.orderTimeoutMinutes * 60 * 1000);
   const queryPasswordHash = params.queryPassword?.trim()

@@ -1,6 +1,7 @@
 import { getTranslations } from "next-intl/server";
 import { Megaphone, ArrowRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
+import { computeEffectiveManualSkuStock, resolveSkuSource } from "@/lib/supplier-sources";
 import { getSetting } from "@/server/settings";
 import { Link } from "@/i18n/navigation";
 import { HeroTerminal } from "@/components/hero-terminal";
@@ -21,7 +22,7 @@ export default async function HomePage({
     getTranslations("home"),
   ]);
 
-  const [categories, products, announcements, faqs, tutorials, remoteSetup] = await Promise.all([
+  const [categories, products, announcements, faqs, tutorials, remoteSetup, pricing] = await Promise.all([
     prisma.category.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
     prisma.product.findMany({
       where: { status: "ACTIVE" },
@@ -66,12 +67,13 @@ export default async function HomePage({
       take: 3,
     }),
     getSetting("remoteSetup"),
+    getSetting("pricing"),
   ]);
 
   const catalogProducts: CatalogProduct[] = products
     .filter((p) => p.skus.length > 0)
     .map((p) => {
-      const firstSku = p.skus[0];
+      let displaySku = p.skus[0];
       let stockCount: number | null = null;
       if (p.deliveryType === "CARD") {
         stockCount = p.skus.reduce(
@@ -86,6 +88,19 @@ export default async function HomePage({
           (acc, a) => acc + Math.max(0, a.maxSeats - a._count.seats),
           0
         );
+      } else if (p.deliveryType === "MANUAL" && pricing.autoSyncSkuStock) {
+        const effectiveStocks = p.skus.map((s) =>
+          computeEffectiveManualSkuStock(
+            resolveSkuSource(p.supplierConfig, s.id),
+            true
+          )
+        );
+        const firstInStockIdx = effectiveStocks.findIndex((cnt) => cnt !== 0);
+        if (firstInStockIdx >= 0) {
+          displaySku = p.skus[firstInStockIdx];
+        } else {
+          stockCount = 0;
+        }
       }
       return {
         id: p.id,
@@ -97,8 +112,8 @@ export default async function HomePage({
         descriptionEn: p.descriptionEn,
         brand: p.brand,
         deliveryType: p.deliveryType,
-        minPrice: firstSku.price.toFixed(2),
-        originalPrice: firstSku.originalPrice ? firstSku.originalPrice.toFixed(2) : null,
+        minPrice: displaySku.price.toFixed(2),
+        originalPrice: displaySku.originalPrice ? displaySku.originalPrice.toFixed(2) : null,
         skuCount: p.skus.length,
         stockCount,
       };

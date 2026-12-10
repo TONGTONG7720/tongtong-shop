@@ -505,6 +505,7 @@ export function ProductDetailShowcase({
     name: string;
     nameEn: string;
     price: string;
+    stockCount?: number | null;
   }>;
   selectedSkuId?: string;
   onSelectSku?: (skuId: string) => void;
@@ -978,6 +979,15 @@ export function ProductDetailShowcase({
                                                 当前已选
                                               </span>
                                             )}
+                                            {cIdx === 0 &&
+                                              matchedSku &&
+                                              matchedSku.stockCount !== undefined &&
+                                              matchedSku.stockCount !== null &&
+                                              matchedSku.stockCount <= 0 && (
+                                                <span className="inline-flex shrink-0 items-center rounded-full border border-red-500/30 bg-red-500/[0.1] px-2 py-0.5 font-mono text-[10px] font-bold text-red-600 dark:text-red-300">
+                                                  {isEn ? "Sold Out" : "暂时缺货"}
+                                                </span>
+                                              )}
                                           </div>
                                         </td>
                                       ))}

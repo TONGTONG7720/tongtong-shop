@@ -124,6 +124,11 @@ export const DEFAULT_SETTINGS: AllSettings = {
     updateSupplierLinks: true,
     lastSyncAt: "",
     lastSyncSummary: "尚未执行自动同步",
+    stockMonitorEnabled: true,
+    stockCheckIntervalMinutes: 5,
+    autoSyncSkuStock: true,
+    lastStockCheckAt: "",
+    lastStockSummary: "尚未执行库存巡检",
   },
   yipay: {
     enabled: false,

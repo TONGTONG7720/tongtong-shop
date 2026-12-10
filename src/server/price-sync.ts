@@ -57,13 +57,13 @@ export interface PriceSyncResult {
 
 const SYNC_LOCK_KEY = "ai_shop:pricing:sync_lock";
 const SYNC_LOCK_TTL_SEC = 180;
-const FETCH_HEADERS = {
+export const FETCH_HEADERS = {
   "user-agent":
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
 };
 
-function decodeHtml(raw: string): string {
+export function decodeHtml(raw: string): string {
   return raw
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
@@ -74,7 +74,7 @@ function decodeHtml(raw: string): string {
     .replace(/&nbsp;/g, " ");
 }
 
-function stripTags(html: string): string {
+export function stripTags(html: string): string {
   return decodeHtml(html.replace(/<[^>]+>/g, " "))
     .replace(/\s+/g, " ")
     .trim();
@@ -302,7 +302,7 @@ function selectBestCategoryOffer(
   return { hadCandidates: true };
 }
 
-async function fetchAipriceHtml(url: string): Promise<string | null> {
+export async function fetchAipriceHtml(url: string): Promise<string | null> {
   try {
     const res = await fetch(url, {
       headers: FETCH_HEADERS,
@@ -315,7 +315,7 @@ async function fetchAipriceHtml(url: string): Promise<string | null> {
   }
 }
 
-async function mapWithConcurrency<T, R>(
+export async function mapWithConcurrency<T, R>(
   items: T[],
   concurrency: number,
   delayMs: number,
@@ -707,6 +707,12 @@ export async function syncPricesFromAiprice(opts?: {
             ...(src?.subVariant ? { subVariant: src.subVariant } : {}),
             ...(src?.note ? { note: src.note } : {}),
             ...(src?.locked ? { locked: true } : {}),
+            stockStatus: "in_stock",
+            ...(!linkChanged && typeof src?.stockCount === "number"
+              ? { stockCount: src.stockCount }
+              : {}),
+            stockCheckedAt: nowIso,
+            stockSource: "aiprice",
             lastSyncedAt: nowIso,
           };
 

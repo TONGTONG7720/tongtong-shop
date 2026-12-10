@@ -14,6 +14,7 @@ import {
 } from "@/server/payments/crypto";
 import { getSetting } from "@/server/settings";
 import { syncPricesFromAiprice } from "@/server/price-sync";
+import { syncUpstreamStock } from "@/server/stock-monitor";
 import { getSupplierAdapter } from "@/server/suppliers";
 import { fulfillViaSmartUpstream } from "@/server/upstream";
 
@@ -373,5 +374,9 @@ export async function runAllWorkerTasks(): Promise<void> {
 
   void syncPricesFromAiprice({ force: false, triggeredBy: "worker" }).catch((err) => {
     console.error("[Worker] Auto price sync error:", err);
+  });
+
+  void syncUpstreamStock({ force: false, triggeredBy: "worker" }).catch((err) => {
+    console.error("[Worker] Auto stock monitor error:", err);
   });
 }

@@ -4,11 +4,13 @@ import { getClientIp, handleApiError } from "@/lib/request";
 import { requireRole } from "@/server/auth";
 import { writeAdminLog } from "@/server/admin-log";
 import { recalculateAllPricesFromCost, syncPricesFromAiprice } from "@/server/price-sync";
+import { syncUpstreamStock } from "@/server/stock-monitor";
 import { getSetting, setSetting } from "@/server/settings";
 
 const postSchema = z.object({
-  action: z.enum(["syncNow", "recalcAll"]),
+  action: z.enum(["syncNow", "recalcAll", "checkStockNow"]),
   markupPercent: z.number().min(0).max(500).optional(),
+  productId: z.string().optional(),
 });
 
 export async function GET() {
@@ -37,6 +39,23 @@ export async function POST(req: NextRequest) {
         userId: admin.id,
         action: "PRICING_RECALC_ALL",
         target: "pricing",
+        detail: result as unknown as object,
+        ip: getClientIp(req),
+      });
+      const pricing = await getSetting("pricing");
+      return NextResponse.json({ ok: true, result, pricing });
+    }
+
+    if (body.action === "checkStockNow") {
+      const result = await syncUpstreamStock({
+        force: true,
+        productId: body.productId,
+        triggeredBy: admin.email,
+      });
+      await writeAdminLog({
+        userId: admin.id,
+        action: "STOCK_CHECK_NOW",
+        target: body.productId ?? "stock",
         detail: result as unknown as object,
         ip: getClientIp(req),
       });

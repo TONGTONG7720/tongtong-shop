@@ -20,7 +20,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { resolveSkuSource } from "@/lib/supplier-sources";
+import { formatSkuStockBadge, resolveSkuSource } from "@/lib/supplier-sources";
 import { Badge, Button, Card, Input } from "@/components/ui/primitives";
 
 interface AdminOrderItem {
@@ -464,19 +464,38 @@ export default function AdminOrdersPage() {
                         {(() => {
                           const src = resolveSkuSource(o.sku?.product?.supplierConfig, o.sku?.id);
                           if (!src.url) return null;
+                          const sb = src.stockStatus ? formatSkuStockBadge(src) : null;
                           return (
-                            <a
-                              href={src.url}
-                              target="_blank"
-                              rel="noreferrer noopener"
-                              title={[src.shopName, src.subVariant, src.note, src.url].filter(Boolean).join(" | ")}
-                              className="mt-1 inline-flex flex-wrap items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
-                            >
-                              <Store className="h-3 w-3 shrink-0" />
-                              去货源店铺拿货{src.shopName ? ` (${src.shopName})` : ""}
-                              {src.subVariant ? ` · 选规格: ${src.subVariant}` : ""}
-                              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                            </a>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <a
+                                href={src.url}
+                                target="_blank"
+                                rel="noreferrer noopener"
+                                title={[src.shopName, src.subVariant, src.note, src.url].filter(Boolean).join(" | ")}
+                                className="inline-flex flex-wrap items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                              >
+                                <Store className="h-3 w-3 shrink-0" />
+                                去货源店铺拿货{src.shopName ? ` (${src.shopName})` : ""}
+                                {src.subVariant ? ` · 选规格: ${src.subVariant}` : ""}
+                                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                              </a>
+                              {sb && (
+                                <span
+                                  title={sb.checkedTitle}
+                                  className={`inline-flex items-center rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${
+                                    sb.tone === "green"
+                                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                      : sb.tone === "red"
+                                        ? "border-red-500/35 bg-red-500/12 text-red-700 dark:text-red-300"
+                                        : sb.tone === "amber"
+                                          ? "border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300"
+                                          : "border-black/10 bg-black/[0.04] text-zinc-500 dark:border-white/10 dark:text-zinc-400"
+                                  }`}
+                                >
+                                  {sb.shortLabel}
+                                </span>
+                              )}
+                            </div>
                           );
                         })()}
                       </td>
@@ -731,6 +750,25 @@ export default function AdminOrdersPage() {
                               选规格：{activeOrderSource.subVariant}
                             </span>
                           )}
+                          {activeOrderSource.stockStatus && (() => {
+                            const sb = formatSkuStockBadge(activeOrderSource);
+                            return (
+                              <span
+                                title={sb.checkedTitle}
+                                className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                                  sb.tone === "green"
+                                    ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200"
+                                    : sb.tone === "red"
+                                      ? "border-red-500/40 bg-red-500/15 text-red-700 dark:text-red-300"
+                                      : sb.tone === "amber"
+                                        ? "border-amber-500/35 bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                                        : "border-black/10 bg-white/80 text-zinc-500 dark:border-white/10 dark:text-zinc-300"
+                                }`}
+                              >
+                                {sb.label}
+                              </span>
+                            );
+                          })()}
                         </div>
                         {activeOrderSource.note && (
                           <p className="text-zinc-600 dark:text-zinc-400">{activeOrderSource.note}</p>

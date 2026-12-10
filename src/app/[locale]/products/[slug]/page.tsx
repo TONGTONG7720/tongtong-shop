@@ -7,6 +7,7 @@ import { getCurrentUser } from "@/server/auth";
 import { getAvailableCryptoChannels } from "@/server/payments/crypto";
 import { getSetting, isMockPayAvailable } from "@/server/settings";
 import { Link } from "@/i18n/navigation";
+import { computeEffectiveManualSkuStock, resolveSkuSource } from "@/lib/supplier-sources";
 import { ProductDetailWorkspace } from "@/components/product-detail-workspace";
 import type { ProductFormField } from "@/server/orders";
 
@@ -32,7 +33,7 @@ export default async function ProductDetailPage({
   })();
   const normalizedSlug = normalizeProductSlug(rawSlug);
 
-  const [product, user, yipay, mockPay, cryptoPay] = await Promise.all([
+  const [product, user, yipay, mockPay, cryptoPay, pricing] = await Promise.all([
     prisma.product.findFirst({
       where: {
         OR: [{ slug: rawSlug }, { slug }, { slug: normalizedSlug }],
@@ -64,6 +65,7 @@ export default async function ProductDetailPage({
     getSetting("yipay"),
     getSetting("mockPay"),
     getSetting("cryptoPay"),
+    getSetting("pricing"),
   ]);
 
   const cryptoChannels = getAvailableCryptoChannels(cryptoPay);
@@ -93,7 +95,12 @@ export default async function ProductDetailPage({
           s.supplierMaps.reduce((sum, m) => sum + (m.cachedStock ?? 50), 0)
         : product.deliveryType === "SHARED"
           ? sharedAvailable
-          : null,
+          : product.deliveryType === "MANUAL"
+            ? computeEffectiveManualSkuStock(
+                resolveSkuSource(product.supplierConfig, s.id),
+                pricing.autoSyncSkuStock
+              )
+            : null,
   }));
 
   const formFields = Array.isArray(product.formFields)

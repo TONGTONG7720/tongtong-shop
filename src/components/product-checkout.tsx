@@ -76,7 +76,9 @@ export function ProductCheckout({
   const router = useRouter();
   const prefersReducedMotion = useReducedMotion();
 
-  const [internalSkuId, setInternalSkuId] = React.useState(skus[0]?.id ?? "");
+  const [internalSkuId, setInternalSkuId] = React.useState(
+    () => skus.find((s) => s.stockCount === null || s.stockCount > 0)?.id ?? skus[0]?.id ?? ""
+  );
   const activeSkuId = controlledSkuId ?? internalSkuId;
   const selectedSku = skus.find((s) => s.id === activeSkuId) ?? skus[0];
 
@@ -680,7 +682,11 @@ export function ProductCheckout({
               ? isEn
                 ? "Creating Order..."
                 : "正在安全创建订单..."
-              : `${t("submitOrder")} · ¥${displayTotal}`}
+              : isOutOfStock
+                ? isEn
+                  ? "Selected Option Out of Stock"
+                  : "当前规格暂时缺货（请切换其他规格）"
+                : `${t("submitOrder")} · ¥${displayTotal}`}
           </span>
           <span className="relative flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-white text-[#09090b] dark:bg-[#09090b] dark:text-white">
             <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-6" />

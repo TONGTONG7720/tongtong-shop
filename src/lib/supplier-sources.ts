@@ -3,6 +3,8 @@
  * Kept strictly for admin/staff backend workflows; never expose to public storefront props.
  */
 
+export type UpstreamStockStatus = "in_stock" | "out_of_stock" | "preorder" | "unknown";
+
 export interface PricingSettings {
   autoMarkupEnabled: boolean;
   markupPercent: number;
@@ -12,6 +14,11 @@ export interface PricingSettings {
   updateSupplierLinks: boolean;
   lastSyncAt: string;
   lastSyncSummary: string;
+  stockMonitorEnabled: boolean;
+  stockCheckIntervalMinutes: number;
+  autoSyncSkuStock: boolean;
+  lastStockCheckAt: string;
+  lastStockSummary: string;
 }
 
 export interface SkuSourceLink {
@@ -22,6 +29,10 @@ export interface SkuSourceLink {
   note?: string;
   locked?: boolean;
   lastSyncedAt?: string;
+  stockStatus?: UpstreamStockStatus;
+  stockCount?: number | null;
+  stockCheckedAt?: string;
+  stockSource?: "direct" | "aiprice";
 }
 
 export interface ProductSourceMeta {
@@ -40,6 +51,10 @@ export interface ResolvedSkuSource {
   compareUrl?: string;
   locked?: boolean;
   lastSyncedAt?: string;
+  stockStatus?: UpstreamStockStatus;
+  stockCount?: number | null;
+  stockCheckedAt?: string;
+  stockSource?: "direct" | "aiprice";
   isExactSku: boolean;
 }
 
@@ -63,6 +78,13 @@ export function sanitizeHttpUrl(raw: unknown): string | undefined {
   return trimmed;
 }
 
+const VALID_STOCK_STATUSES = new Set<UpstreamStockStatus>([
+  "in_stock",
+  "out_of_stock",
+  "preorder",
+  "unknown",
+]);
+
 function sanitizeSkuSourceLink(raw: unknown): SkuSourceLink | undefined {
   if (!isPlainRecord(raw)) return undefined;
   const url = sanitizeHttpUrl(raw.url);
@@ -75,6 +97,29 @@ function sanitizeSkuSourceLink(raw: unknown): SkuSourceLink | undefined {
   const locked = raw.locked === true;
   const lastSyncedAt = trimOptionalText(raw.lastSyncedAt);
 
+  const stockStatus =
+    typeof raw.stockStatus === "string" &&
+    VALID_STOCK_STATUSES.has(raw.stockStatus as UpstreamStockStatus)
+      ? (raw.stockStatus as UpstreamStockStatus)
+      : undefined;
+
+  let stockCount: number | null | undefined;
+  if (raw.stockCount === null) {
+    stockCount = null;
+  } else if (
+    typeof raw.stockCount === "number" &&
+    Number.isFinite(raw.stockCount) &&
+    raw.stockCount >= 0
+  ) {
+    stockCount = Math.floor(raw.stockCount);
+  }
+
+  const stockCheckedAt = trimOptionalText(raw.stockCheckedAt);
+  const stockSource =
+    raw.stockSource === "direct" || raw.stockSource === "aiprice"
+      ? raw.stockSource
+      : undefined;
+
   return {
     url,
     ...(shopName ? { shopName } : {}),
@@ -83,6 +128,93 @@ function sanitizeSkuSourceLink(raw: unknown): SkuSourceLink | undefined {
     ...(note ? { note } : {}),
     ...(locked ? { locked: true } : {}),
     ...(lastSyncedAt ? { lastSyncedAt } : {}),
+    ...(stockStatus ? { stockStatus } : {}),
+    ...(stockCount !== undefined ? { stockCount } : {}),
+    ...(stockCheckedAt ? { stockCheckedAt } : {}),
+    ...(stockSource ? { stockSource } : {}),
+  };
+}
+
+/**
+ * Computes effective storefront stock count for MANUAL SKUs synced with upstream monitoring.
+ */
+export function computeEffectiveManualSkuStock(
+  source: Pick<SkuSourceLink, "stockStatus" | "stockCount"> | undefined,
+  autoSyncSkuStock: boolean
+): number | null {
+  if (!autoSyncSkuStock || !source?.stockStatus) return null;
+  if (source.stockStatus === "out_of_stock") return 0;
+  if (source.stockStatus === "in_stock") {
+    return typeof source.stockCount === "number" && source.stockCount > 0
+      ? source.stockCount
+      : null;
+  }
+  return null;
+}
+
+/**
+ * Formats upstream SKU stock status and last-checked metadata for admin badges.
+ */
+export function formatSkuStockBadge(
+  source:
+    | Pick<SkuSourceLink, "stockStatus" | "stockCount" | "stockCheckedAt" | "stockSource">
+    | undefined,
+  autoSyncSkuStock?: boolean
+): {
+  status: UpstreamStockStatus;
+  tone: "green" | "red" | "amber" | "zinc";
+  label: string;
+  shortLabel: string;
+  checkedTitle: string;
+} {
+  const status: UpstreamStockStatus = source?.stockStatus ?? "unknown";
+  const hasQty = typeof source?.stockCount === "number" && source.stockCount >= 0;
+  const checkedTitle = source?.stockCheckedAt
+    ? `最近巡检: ${new Date(source.stockCheckedAt).toLocaleString("zh-CN", {
+        timeZone: "Asia/Shanghai",
+        hour12: false,
+      })}${
+        source.stockSource === "aiprice"
+          ? " · 比价库同步"
+          : source.stockSource === "direct"
+            ? " · 店铺直连"
+            : ""
+      }`
+    : "尚未执行货源库存巡检";
+
+  if (status === "in_stock") {
+    return {
+      status,
+      tone: "green",
+      label: hasQty ? `店铺有货 · 余 ${source?.stockCount}` : "店铺有货",
+      shortLabel: hasQty ? `有货 · 余${source?.stockCount}` : "有货",
+      checkedTitle,
+    };
+  }
+  if (status === "out_of_stock") {
+    return {
+      status,
+      tone: "red",
+      label: autoSyncSkuStock ? "店铺缺货 · 前台已禁拍" : "店铺缺货",
+      shortLabel: "店铺缺货",
+      checkedTitle,
+    };
+  }
+  if (status === "preorder") {
+    return {
+      status,
+      tone: "amber",
+      label: "0库存 · 可预订",
+      shortLabel: "可预订",
+      checkedTitle,
+    };
+  }
+  return {
+    status: "unknown",
+    tone: "zinc",
+    label: "待巡检",
+    shortLabel: "待巡检",
+    checkedTitle,
   };
 }
 
@@ -183,6 +315,10 @@ export function resolveSkuSource(
       compareUrl: meta.compareUrl,
       locked: exact.locked === true,
       lastSyncedAt: exact.lastSyncedAt,
+      ...(exact.stockStatus ? { stockStatus: exact.stockStatus } : {}),
+      ...(exact.stockCount !== undefined ? { stockCount: exact.stockCount } : {}),
+      ...(exact.stockCheckedAt ? { stockCheckedAt: exact.stockCheckedAt } : {}),
+      ...(exact.stockSource ? { stockSource: exact.stockSource } : {}),
       isExactSku: true,
     };
   }
@@ -257,7 +393,22 @@ export function upsertSkuSourceInConfig(
 
   const clean = entry ? sanitizeSkuSourceLink(entry) : undefined;
   if (clean) {
-    nextSources[skuId] = clean;
+    const existing = existingSources[skuId];
+    const sameTarget =
+      existing &&
+      existing.url === clean.url &&
+      (existing.subVariant ?? undefined) === (clean.subVariant ?? undefined);
+    if (sameTarget && entry?.stockStatus === undefined) {
+      nextSources[skuId] = {
+        ...clean,
+        ...(existing.stockStatus ? { stockStatus: existing.stockStatus } : {}),
+        ...(existing.stockCount !== undefined ? { stockCount: existing.stockCount } : {}),
+        ...(existing.stockCheckedAt ? { stockCheckedAt: existing.stockCheckedAt } : {}),
+        ...(existing.stockSource ? { stockSource: existing.stockSource } : {}),
+      };
+    } else {
+      nextSources[skuId] = clean;
+    }
   } else {
     delete nextSources[skuId];
   }

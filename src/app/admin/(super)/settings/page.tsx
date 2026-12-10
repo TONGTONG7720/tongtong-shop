@@ -77,6 +77,18 @@ const FIELD_META: Record<
     label: "跟价时同步切换更低价货源店铺",
     hint: "开启后若同档位出现更低价且有货的新店铺，自动同步更新对应 SKU 的进货链接",
   },
+  stockMonitorEnabled: {
+    label: "开启实时货源库存自动巡检",
+    hint: "后台 Worker 按设定间隔自动探测各 SKU 对应的上游店铺链接是否有货",
+  },
+  stockCheckIntervalMinutes: {
+    label: "货源库存自动巡检间隔（分钟）",
+    hint: "建议 5 分钟巡检一次，实时掌握上游店铺断货与补货动态",
+  },
+  autoSyncSkuStock: {
+    label: "缺货规格自动同步限制前台下单",
+    hint: "开启后，检测到上游明确「缺货」的规格会自动在前台显示暂时缺货并禁止提交订单（未探测/预订状态不拦截）",
+  },
   // remoteSetup
   enabled: { label: "启用此模块功能", hint: "关闭后前台不再展示对应入口或功能" },
   title: { label: "主标题文案", hint: "展示在 /remote-setup 二维码落地页顶部" },
@@ -176,7 +188,9 @@ export default function AdminSettingsPage() {
   const [revealSecrets, setRevealSecrets] = React.useState<Record<string, boolean>>({});
   const [saving, setSaving] = React.useState(false);
   const [testing, setTesting] = React.useState(false);
-  const [runningPricing, setRunningPricing] = React.useState<"syncNow" | "recalcAll" | null>(null);
+  const [runningPricing, setRunningPricing] = React.useState<
+    "syncNow" | "recalcAll" | "checkStockNow" | null
+  >(null);
   const [uploadingQr, setUploadingQr] = React.useState(false);
   const [msg, setMsg] = React.useState("");
   const [err, setErr] = React.useState("");
@@ -246,7 +260,7 @@ export default function AdminSettingsPage() {
     }
   }
 
-  async function runPricingAction(action: "syncNow" | "recalcAll") {
+  async function runPricingAction(action: "syncNow" | "recalcAll" | "checkStockNow") {
     if (!settings) return;
     setRunningPricing(action);
     setMsg("");
@@ -266,7 +280,7 @@ export default function AdminSettingsPage() {
         if (d.pricing) {
           setSettings((prev) => (prev ? { ...prev, pricing: d.pricing } : prev));
         }
-        setMsg(d.pricing?.lastSyncSummary || "定价任务执行完成");
+        setMsg(d.result?.summary || d.pricing?.lastSyncSummary || "定价任务执行完成");
       } else {
         setErr(d.error || "执行失败");
       }
@@ -364,15 +378,15 @@ export default function AdminSettingsPage() {
             <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">{activeTabMeta.desc}</p>
           </div>
 
-          {/* Pricing Auto-Sync Summary Banner */}
+          {/* Pricing Auto-Sync & Stock Monitor Summary Banner */}
           {activeTab === "pricing" && (
-            <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4 text-xs leading-relaxed text-zinc-700 space-y-1.5 dark:text-zinc-200">
+            <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.06] p-4 text-xs leading-relaxed text-zinc-700 space-y-2 dark:text-zinc-200">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="font-bold text-emerald-800 dark:text-emerald-300">
-                  自动加价与跟价引擎运行状态
+                  自动加价、跟价与货源库存巡检运行状态
                 </p>
                 <span className="font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                  最近同步:{" "}
+                  最近跟价:{" "}
                   {cur.lastSyncAt
                     ? new Date(String(cur.lastSyncAt)).toLocaleString("zh-CN", {
                         timeZone: "Asia/Shanghai",
@@ -382,6 +396,20 @@ export default function AdminSettingsPage() {
                 </span>
               </div>
               <p>{String(cur.lastSyncSummary || "尚未执行自动同步")}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-emerald-500/15 pt-2 text-[11px]">
+                <span className="text-zinc-700 dark:text-zinc-200">
+                  {String(cur.lastStockSummary || "尚未执行库存巡检")}
+                </span>
+                <span className="font-mono text-zinc-500 dark:text-zinc-400">
+                  最近巡检:{" "}
+                  {cur.lastStockCheckAt
+                    ? new Date(String(cur.lastStockCheckAt)).toLocaleString("zh-CN", {
+                        timeZone: "Asia/Shanghai",
+                        hour12: false,
+                      })
+                    : "尚未巡检"}
+                </span>
+              </div>
               <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                 在「商品管理」编辑单条 SKU 时勾选「锁定此规格」，即可让该规格不参与自动跟价与全站批量重算。
               </p>
@@ -463,7 +491,10 @@ export default function AdminSettingsPage() {
                 ([field]) =>
                   !(
                     activeTab === "pricing" &&
-                    (field === "lastSyncAt" || field === "lastSyncSummary")
+                    (field === "lastSyncAt" ||
+                      field === "lastSyncSummary" ||
+                      field === "lastStockCheckAt" ||
+                      field === "lastStockSummary")
                   )
               )
               .map(([field, val]) => {
@@ -602,6 +633,16 @@ export default function AdminSettingsPage() {
                 >
                   <TrendingUp className="h-4 w-4" />
                   {runningPricing === "recalcAll" ? "重算中..." : "按当前利润率重算全站售价"}
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={runningPricing !== null}
+                  onClick={() => void runPricingAction("checkStockNow")}
+                >
+                  <RefreshCw
+                    className={`h-4 w-4 ${runningPricing === "checkStockNow" ? "animate-spin" : ""}`}
+                  />
+                  {runningPricing === "checkStockNow" ? "巡检中..." : "立即巡检全站货源库存"}
                 </Button>
               </>
             )}

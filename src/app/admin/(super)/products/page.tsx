@@ -3,6 +3,8 @@
 import * as React from "react";
 import Link from "next/link";
 import {
+  Activity,
+  AlertTriangle,
   Check,
   ChevronUp,
   Copy,
@@ -22,6 +24,7 @@ import { normalizeProductSlug } from "@/lib/utils";
 import {
   calcMarkedUpPrice,
   extractProductSourceMeta,
+  formatSkuStockBadge,
   mergeProductSourceMeta,
   resolveSkuSource,
   sanitizeHttpUrl,
@@ -90,8 +93,15 @@ export default function AdminProductsPage() {
   const [products, setProducts] = React.useState<ProductItem[]>([]);
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
   const [pricing, setPricing] = React.useState<PricingSettings | null>(null);
-  const [runningPricing, setRunningPricing] = React.useState<"syncNow" | "recalcAll" | null>(null);
+  const [runningPricing, setRunningPricing] = React.useState<
+    "syncNow" | "recalcAll" | "checkStockNow" | null
+  >(null);
+  const [checkingProductId, setCheckingProductId] = React.useState<string | null>(null);
+  const [livePoll, setLivePoll] = React.useState(true);
   const [statusFilter, setStatusFilter] = React.useState<"ACTIVE" | "ALL" | "INACTIVE">("ACTIVE");
+  const [stockFilter, setStockFilter] = React.useState<
+    "ALL" | "IN_STOCK" | "OUT_OF_STOCK" | "PREORDER_OR_UNKNOWN"
+  >("ALL");
   const [filterCat, setFilterCat] = React.useState<string>("all");
   const [searchQ, setSearchQ] = React.useState("");
   const [showCreate, setShowCreate] = React.useState(false);
@@ -200,10 +210,34 @@ export default function AdminProductsPage() {
   }
 
   async function reload() {
-    const pRes = await fetch("/api/admin/products");
+    const [pRes, prRes] = await Promise.all([
+      fetch("/api/admin/products"),
+      fetch("/api/admin/pricing"),
+    ]);
     const pData = await pRes.json();
     if (pRes.ok) setProducts(pData.items);
+    if (prRes.ok) {
+      const prData = await prRes.json();
+      if (prData.pricing) setPricing(prData.pricing);
+    }
   }
+
+  React.useEffect(() => {
+    if (!livePoll) return;
+    const timer = window.setInterval(() => {
+      if (
+        document.visibilityState === "visible" &&
+        !editingProductId &&
+        !editingSkuId &&
+        !showCreate &&
+        !checkingProductId &&
+        runningPricing === null
+      ) {
+        void reload();
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [livePoll, editingProductId, editingSkuId, showCreate, checkingProductId, runningPricing]);
 
   React.useEffect(() => {
     let active = true;
@@ -231,14 +265,19 @@ export default function AdminProductsPage() {
     };
   }, []);
 
-  async function runPricingAction(action: "syncNow" | "recalcAll") {
-    setRunningPricing(action);
+  async function runPricingAction(
+    action: "syncNow" | "recalcAll" | "checkStockNow",
+    productId?: string
+  ) {
+    if (productId) setCheckingProductId(productId);
+    else setRunningPricing(action);
     setError("");
     try {
       const payload: Record<string, unknown> = { action };
       if (action === "recalcAll") {
         payload.markupPercent = Number(pricing?.markupPercent ?? 5);
       }
+      if (productId) payload.productId = productId;
       const res = await fetch("/api/admin/pricing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -246,13 +285,16 @@ export default function AdminProductsPage() {
       });
       const d = await res.json();
       if (!res.ok || !d.ok) {
-        return setError(d.error || "执行自动定价/同步失败");
+        return setError(d.error || "执行自动定价/库存巡检失败");
       }
       if (d.pricing) setPricing(d.pricing);
-      flashNotice(d.pricing?.lastSyncSummary || "定价任务已完成");
-      void reload();
+      flashNotice(
+        d.result?.summary || d.pricing?.lastSyncSummary || "后台任务已执行完成"
+      );
+      await reload();
     } finally {
-      setRunningPricing(null);
+      if (productId) setCheckingProductId(null);
+      else setRunningPricing(null);
     }
   }
 
@@ -555,8 +597,40 @@ export default function AdminProductsPage() {
     statusFilter === "ALL" ? true : p.status === statusFilter
   );
 
+  const stockStats = React.useMemo(() => {
+    let total = 0;
+    let inStock = 0;
+    let outOfStock = 0;
+    let preorder = 0;
+    let unknown = 0;
+    for (const p of products) {
+      if (p.status !== "ACTIVE") continue;
+      for (const s of p.skus) {
+        if (s.status !== "ACTIVE") continue;
+        total++;
+        const st = resolveSkuSource(p.supplierConfig, s.id).stockStatus ?? "unknown";
+        if (st === "in_stock") inStock++;
+        else if (st === "out_of_stock") outOfStock++;
+        else if (st === "preorder") preorder++;
+        else unknown++;
+      }
+    }
+    return { total, inStock, outOfStock, preorder, unknown };
+  }, [products]);
+
   const filteredProducts = statusScopedProducts.filter((p) => {
     if (filterCat !== "all" && p.categoryId !== filterCat) return false;
+    if (stockFilter !== "ALL") {
+      const activeSkus = p.skus.filter((s) => s.status === "ACTIVE");
+      const targetSkus = activeSkus.length > 0 ? activeSkus : p.skus;
+      const matchesStock = targetSkus.some((s) => {
+        const st = resolveSkuSource(p.supplierConfig, s.id).stockStatus ?? "unknown";
+        if (stockFilter === "IN_STOCK") return st === "in_stock";
+        if (stockFilter === "OUT_OF_STOCK") return st === "out_of_stock";
+        return st === "preorder" || st === "unknown";
+      });
+      if (!matchesStock) return false;
+    }
     const q = searchQ.trim().toLowerCase();
     if (!q) return true;
     const sourceMeta = extractProductSourceMeta(p.supplierConfig);
@@ -597,62 +671,160 @@ export default function AdminProductsPage() {
         </Button>
       </div>
 
-      {/* Auto-Pricing & Auto-Sync Engine Status Bar */}
+      {/* Auto-Pricing & Real-Time Stock Monitor Engine Bar */}
       {pricing && (
-        <Card className="flex flex-wrap items-center justify-between gap-3 border-emerald-500/25 bg-emerald-500/[0.04] p-4">
-          <div className="space-y-1 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
-                <TrendingUp className="h-3.5 w-3.5" />
-                自动定价与跟价引擎
-              </span>
-              <Badge variant="green">默认加价 +{pricing.markupPercent}%</Badge>
-              <Badge variant="outline">
-                {pricing.autoSyncEnabled
-                  ? `每 ${pricing.syncIntervalHours}h 自动同步（防错价 ±${pricing.maxChangePercent}%）`
-                  : "定时跟价已关闭"}
-              </Badge>
+        <Card className="space-y-3 border-emerald-500/25 bg-emerald-500/[0.04] p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300">
+                  <TrendingUp className="h-3.5 w-3.5" />
+                  自动定价与跟价引擎
+                </span>
+                <Badge variant="green">默认加价 +{pricing.markupPercent}%</Badge>
+                <Badge variant="outline">
+                  {pricing.autoSyncEnabled
+                    ? `每 ${pricing.syncIntervalHours}h 自动跟价（防错价 ±${pricing.maxChangePercent}%）`
+                    : "定时跟价已关闭"}
+                </Badge>
+              </div>
+              <p className="text-[11px] text-zinc-600 dark:text-zinc-300">
+                {pricing.lastSyncAt
+                  ? `最近跟价 ${new Date(pricing.lastSyncAt).toLocaleString("zh-CN", {
+                      timeZone: "Asia/Shanghai",
+                      hour12: false,
+                    })} · `
+                  : ""}
+                {pricing.lastSyncSummary || "尚未执行自动同步"}
+              </p>
             </div>
-            <p className="text-[11px] text-zinc-600 dark:text-zinc-300">
-              {pricing.lastSyncAt
-                ? `最近同步 ${new Date(pricing.lastSyncAt).toLocaleString("zh-CN", {
-                    timeZone: "Asia/Shanghai",
-                    hour12: false,
-                  })} · `
-                : ""}
-              {pricing.lastSyncSummary || "尚未执行自动同步"}
-            </p>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={runningPricing !== null}
+                onClick={() => void runPricingAction("syncNow")}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${runningPricing === "syncNow" ? "animate-spin" : ""}`}
+                />
+                {runningPricing === "syncNow" ? "同步中..." : "立即同步低价"}
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={runningPricing !== null}
+                onClick={() => void runPricingAction("recalcAll")}
+              >
+                <TrendingUp className="h-3.5 w-3.5" />
+                {runningPricing === "recalcAll"
+                  ? "重算中..."
+                  : `按 +${pricing.markupPercent}% 重算全站`}
+              </Button>
+              <Link
+                href="/admin/settings?tab=pricing"
+                className="inline-flex h-8 items-center rounded-xl border border-black/[0.08] bg-white px-2.5 text-xs font-semibold text-zinc-600 hover:border-black/25 hover:text-[#09090b] dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-300 dark:hover:text-white"
+              >
+                配置规则
+              </Link>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={runningPricing !== null}
-              onClick={() => void runPricingAction("syncNow")}
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${runningPricing === "syncNow" ? "animate-spin" : ""}`}
-              />
-              {runningPricing === "syncNow" ? "同步中..." : "立即同步低价"}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={runningPricing !== null}
-              onClick={() => void runPricingAction("recalcAll")}
-            >
-              <TrendingUp className="h-3.5 w-3.5" />
-              {runningPricing === "recalcAll"
-                ? "重算中..."
-                : `按 +${pricing.markupPercent}% 重算全站`}
-            </Button>
-            <Link
-              href="/admin/settings?tab=pricing"
-              className="inline-flex h-8 items-center rounded-xl border border-black/[0.08] bg-white px-2.5 text-xs font-semibold text-zinc-600 hover:border-black/25 hover:text-[#09090b] dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-300 dark:hover:text-white"
-            >
-              配置规则
-            </Link>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-emerald-500/15 pt-3">
+            <div className="space-y-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 font-bold text-[#09090b] dark:text-zinc-100">
+                  <Activity className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  实时货源库存监控
+                </span>
+                <Badge variant="outline">
+                  {pricing.stockMonitorEnabled
+                    ? `每 ${pricing.stockCheckIntervalMinutes ?? 5} 分钟自动巡检`
+                    : "定时巡检已关闭"}
+                </Badge>
+                {pricing.autoSyncSkuStock && (
+                  <Badge variant="green">缺货自动同步前台禁拍</Badge>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStockFilter((cur) => (cur === "IN_STOCK" ? "ALL" : "IN_STOCK"))
+                  }
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-semibold text-emerald-700 hover:bg-emerald-500/20 cursor-pointer dark:text-emerald-300"
+                >
+                  有货 {stockStats.inStock}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStockFilter((cur) => (cur === "OUT_OF_STOCK" ? "ALL" : "OUT_OF_STOCK"))
+                  }
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-semibold cursor-pointer ${
+                    stockStats.outOfStock > 0
+                      ? "border-red-500/40 bg-red-500/12 text-red-700 hover:bg-red-500/20 dark:text-red-300"
+                      : "border-black/10 bg-white/70 text-zinc-500 dark:border-white/10 dark:bg-white/[0.04]"
+                  }`}
+                >
+                  <AlertTriangle className="h-3 w-3" />
+                  缺货预警 {stockStats.outOfStock}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setStockFilter((cur) =>
+                      cur === "PREORDER_OR_UNKNOWN" ? "ALL" : "PREORDER_OR_UNKNOWN"
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-0.5 font-semibold text-amber-800 hover:bg-amber-500/20 cursor-pointer dark:text-amber-300"
+                >
+                  预订 {stockStats.preorder} · 待巡检 {stockStats.unknown}
+                </button>
+                <span className="text-zinc-500 dark:text-zinc-400">
+                  {pricing.lastStockCheckAt
+                    ? `最近巡检 ${new Date(pricing.lastStockCheckAt).toLocaleString("zh-CN", {
+                        timeZone: "Asia/Shanghai",
+                        hour12: false,
+                      })}`
+                    : "尚未巡检"}
+                  {pricing.lastStockSummary ? ` · ${pricing.lastStockSummary}` : ""}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setLivePoll((v) => !v)}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  livePoll
+                    ? "border-emerald-500/35 bg-white text-emerald-700 dark:bg-white/[0.06] dark:text-emerald-300"
+                    : "border-black/[0.08] bg-white/60 text-zinc-500 dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-400"
+                }`}
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    livePoll ? "animate-pulse bg-emerald-500" : "bg-zinc-400"
+                  }`}
+                />
+                {livePoll ? "30s 实时刷新" : "已暂停自动刷新"}
+              </button>
+              <Button
+                size="sm"
+                disabled={runningPricing !== null}
+                onClick={() => void runPricingAction("checkStockNow")}
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    runningPricing === "checkStockNow" ? "animate-spin" : ""
+                  }`}
+                />
+                {runningPricing === "checkStockNow" ? "巡检中..." : "立即巡检全站库存"}
+              </Button>
+            </div>
           </div>
         </Card>
       )}
@@ -830,30 +1002,64 @@ export default function AdminProductsPage() {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-black/[0.05] pt-2 dark:border-white/[0.07]">
-          <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-            上架状态:
-          </span>
-          {(
-            [
-              { key: "ACTIVE", label: `在售 (${activeTotalCount})` },
-              { key: "ALL", label: `全部 (${products.length})` },
-              { key: "INACTIVE", label: `已下架 (${inactiveTotalCount})` },
-            ] as const
-          ).map((st) => (
-            <button
-              key={st.key}
-              type="button"
-              onClick={() => setStatusFilter(st.key)}
-              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-                statusFilter === st.key
-                  ? "bg-emerald-600 text-white dark:bg-emerald-500"
-                  : "bg-black/[0.04] text-zinc-600 hover:bg-black/[0.08] dark:bg-white/[0.05] dark:text-zinc-300"
-              }`}
-            >
-              {st.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] pt-2 dark:border-white/[0.07]">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+              上架状态:
+            </span>
+            {(
+              [
+                { key: "ACTIVE", label: `在售 (${activeTotalCount})` },
+                { key: "ALL", label: `全部 (${products.length})` },
+                { key: "INACTIVE", label: `已下架 (${inactiveTotalCount})` },
+              ] as const
+            ).map((st) => (
+              <button
+                key={st.key}
+                type="button"
+                onClick={() => setStatusFilter(st.key)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  statusFilter === st.key
+                    ? "bg-emerald-600 text-white dark:bg-emerald-500"
+                    : "bg-black/[0.04] text-zinc-600 hover:bg-black/[0.08] dark:bg-white/[0.05] dark:text-zinc-300"
+                }`}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+              货源库存:
+            </span>
+            {(
+              [
+                { key: "ALL", label: "全部" },
+                { key: "IN_STOCK", label: `有货 (${stockStats.inStock})` },
+                { key: "OUT_OF_STOCK", label: `缺货 (${stockStats.outOfStock})` },
+                {
+                  key: "PREORDER_OR_UNKNOWN",
+                  label: `预订/待巡检 (${stockStats.preorder + stockStats.unknown})`,
+                },
+              ] as const
+            ).map((sf) => (
+              <button
+                key={sf.key}
+                type="button"
+                onClick={() => setStockFilter(sf.key)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  stockFilter === sf.key
+                    ? sf.key === "OUT_OF_STOCK"
+                      ? "bg-red-600 text-white"
+                      : "bg-[#09090b] text-white dark:bg-white dark:text-[#09090b]"
+                    : "bg-black/[0.04] text-zinc-600 hover:bg-black/[0.08] dark:bg-white/[0.05] dark:text-zinc-300"
+                }`}
+              >
+                {sf.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -921,6 +1127,17 @@ export default function AdminProductsPage() {
                       前台预览
                     </a>
                   )}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={checkingProductId !== null || runningPricing !== null}
+                    onClick={() => void runPricingAction("checkStockNow", p.id)}
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${checkingProductId === p.id ? "animate-spin" : ""}`}
+                    />
+                    {checkingProductId === p.id ? "巡检中..." : "查库存"}
+                  </Button>
                   <Button
                     size="sm"
                     variant="outline"
@@ -1285,10 +1502,27 @@ export default function AdminProductsPage() {
                       );
                     }
 
+                    const stockBadge = formatSkuStockBadge(
+                      resolved,
+                      pricing?.autoSyncSkuStock
+                    );
+                    const stockPillCls =
+                      stockBadge.tone === "green"
+                        ? "border-emerald-500/30 bg-emerald-500/[0.1] text-emerald-700 dark:text-emerald-300"
+                        : stockBadge.tone === "red"
+                          ? "border-red-500/35 bg-red-500/[0.12] text-red-700 dark:text-red-300"
+                          : stockBadge.tone === "amber"
+                            ? "border-amber-500/35 bg-amber-500/[0.12] text-amber-800 dark:text-amber-300"
+                            : "border-black/[0.08] bg-black/[0.04] text-zinc-500 dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-400";
+
                     return (
                       <div
                         key={s.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-black/[0.07] bg-[#faf9f6] px-3.5 py-2.5 transition-colors hover:border-black/20 dark:border-white/[0.08] dark:bg-white/[0.03] dark:hover:border-white/20"
+                        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors ${
+                          stockBadge.status === "out_of_stock"
+                            ? "border-red-500/30 bg-red-500/[0.04] dark:border-red-500/30 dark:bg-red-500/[0.07]"
+                            : "border-black/[0.07] bg-[#faf9f6] hover:border-black/20 dark:border-white/[0.08] dark:bg-white/[0.03] dark:hover:border-white/20"
+                        }`}
                       >
                         <div className="flex flex-wrap items-center gap-2.5 text-xs">
                           <span className="font-bold text-[#09090b] dark:text-white">{s.name}</span>
@@ -1343,6 +1577,23 @@ export default function AdminProductsPage() {
                                 )}
                                 <ExternalLink className="h-2.5 w-2.5 shrink-0" />
                               </a>
+                              <span
+                                title={stockBadge.checkedTitle}
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${stockPillCls}`}
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    stockBadge.tone === "green"
+                                      ? "bg-emerald-500"
+                                      : stockBadge.tone === "red"
+                                        ? "bg-red-500"
+                                        : stockBadge.tone === "amber"
+                                          ? "bg-amber-500"
+                                          : "bg-zinc-400"
+                                  }`}
+                                />
+                                {stockBadge.label}
+                              </span>
                               <button
                                 type="button"
                                 onClick={() => void copyUrl(s.id, resolved.url!)}
