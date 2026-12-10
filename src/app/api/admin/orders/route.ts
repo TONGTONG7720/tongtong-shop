@@ -29,7 +29,13 @@ export async function GET(req: NextRequest) {
       include: {
         user: { select: { email: true, nickname: true } },
         agent: { select: { email: true, affCode: true } },
-        sku: { select: { name: true, product: { select: { name: true, slug: true } } } },
+        sku: {
+          select: {
+            id: true,
+            name: true,
+            product: { select: { name: true, slug: true, supplierConfig: true } },
+          },
+        },
         payments: true,
         commission: true,
       },

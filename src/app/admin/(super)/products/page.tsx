@@ -4,14 +4,24 @@ import * as React from "react";
 import {
   Check,
   ChevronUp,
+  Copy,
   Edit3,
   ExternalLink,
+  Link2,
   Plus,
   Search,
+  Store,
   Trash2,
   X,
 } from "lucide-react";
 import { normalizeProductSlug } from "@/lib/utils";
+import {
+  extractProductSourceMeta,
+  mergeProductSourceMeta,
+  resolveSkuSource,
+  sanitizeHttpUrl,
+  upsertSkuSourceInConfig,
+} from "@/lib/supplier-sources";
 import { Badge, Button, Card, Input, Textarea } from "@/components/ui/primitives";
 
 interface CategoryOption {
@@ -46,6 +56,7 @@ interface ProductItem {
   tutorial: string | null;
   deliveryType: "CARD" | "MANUAL" | "SHARED" | "NEWAPI";
   supplierKey: string | null;
+  supplierConfig?: Record<string, unknown> | null;
   requireLogin: boolean;
   status: string;
   sort: number;
@@ -72,12 +83,14 @@ const SELECT_CLS =
 export default function AdminProductsPage() {
   const [products, setProducts] = React.useState<ProductItem[]>([]);
   const [categories, setCategories] = React.useState<CategoryOption[]>([]);
+  const [statusFilter, setStatusFilter] = React.useState<"ACTIVE" | "ALL" | "INACTIVE">("ACTIVE");
   const [filterCat, setFilterCat] = React.useState<string>("all");
   const [searchQ, setSearchQ] = React.useState("");
   const [showCreate, setShowCreate] = React.useState(false);
 
   const [notice, setNotice] = React.useState("");
   const [error, setError] = React.useState("");
+  const [copiedUrlKey, setCopiedUrlKey] = React.useState<string | null>(null);
 
   // Create product state
   const [categoryId, setCategoryId] = React.useState("");
@@ -87,6 +100,9 @@ export default function AdminProductsPage() {
   const [brand, setBrand] = React.useState("openai");
   const [deliveryType, setDeliveryType] = React.useState<"CARD" | "MANUAL" | "SHARED" | "NEWAPI">("CARD");
   const [supplierKey, setSupplierKey] = React.useState("");
+  const [createShopName, setCreateShopName] = React.useState("");
+  const [createSourceUrl, setCreateSourceUrl] = React.useState("");
+  const [createCompareUrl, setCreateCompareUrl] = React.useState("");
   const [description, setDescription] = React.useState("");
   const [tutorial, setTutorial] = React.useState("");
   const [formFieldsJson, setFormFieldsJson] = React.useState("[]");
@@ -104,7 +120,21 @@ export default function AdminProductsPage() {
     originalPrice: string;
     extra: string;
     status: "ACTIVE" | "INACTIVE";
-  }>({ name: "", price: "", originalPrice: "", extra: "", status: "ACTIVE" });
+    sourceShopName: string;
+    sourceUrl: string;
+    sourceCostPrice: string;
+    sourceNote: string;
+  }>({
+    name: "",
+    price: "",
+    originalPrice: "",
+    extra: "",
+    status: "ACTIVE",
+    sourceShopName: "",
+    sourceUrl: "",
+    sourceCostPrice: "",
+    sourceNote: "",
+  });
   const [savingSku, setSavingSku] = React.useState(false);
 
   // Inline edit Product state
@@ -119,6 +149,9 @@ export default function AdminProductsPage() {
     description: string;
     tutorial: string;
     sort: number;
+    defaultShopName: string;
+    defaultSourceUrl: string;
+    compareUrl: string;
   }>({
     categoryId: "",
     slug: "",
@@ -129,6 +162,9 @@ export default function AdminProductsPage() {
     description: "",
     tutorial: "",
     sort: 0,
+    defaultShopName: "",
+    defaultSourceUrl: "",
+    compareUrl: "",
   });
   const [savingProduct, setSavingProduct] = React.useState(false);
 
@@ -136,6 +172,16 @@ export default function AdminProductsPage() {
     setError("");
     setNotice(text);
     setTimeout(() => setNotice((prev) => (prev === text ? "" : prev)), 3200);
+  }
+
+  async function copyUrl(key: string, url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedUrlKey(key);
+      setTimeout(() => setCopiedUrlKey((prev) => (prev === key ? null : prev)), 1500);
+    } catch {
+      // ignore clipboard errors
+    }
   }
 
   async function reload() {
@@ -175,6 +221,19 @@ export default function AdminProductsPage() {
       return setError("formFields JSON 格式错误");
     }
 
+    if (createSourceUrl.trim() && !sanitizeHttpUrl(createSourceUrl)) {
+      return setError("主货源商品链接必须以 http:// 或 https:// 开头");
+    }
+    if (createCompareUrl.trim() && !sanitizeHttpUrl(createCompareUrl)) {
+      return setError("比价备选页链接必须以 http:// 或 https:// 开头");
+    }
+
+    const createConfig = mergeProductSourceMeta({}, {
+      defaultShopName: createShopName.trim() || undefined,
+      defaultSourceUrl: createSourceUrl.trim() || undefined,
+      compareUrl: createCompareUrl.trim() || undefined,
+    });
+
     const finalSlug = normalizeProductSlug(slug.trim() || nameEn || name);
     const res = await fetch("/api/admin/products", {
       method: "POST",
@@ -187,6 +246,7 @@ export default function AdminProductsPage() {
         brand,
         deliveryType,
         supplierKey: supplierKey || null,
+        supplierConfig: Object.keys(createConfig).length > 0 ? createConfig : null,
         description: description || name,
         descriptionEn: description || nameEn || name,
         tutorial: tutorial || null,
@@ -198,6 +258,9 @@ export default function AdminProductsPage() {
     setSlug("");
     setName("");
     setNameEn("");
+    setCreateShopName("");
+    setCreateSourceUrl("");
+    setCreateCompareUrl("");
     setDescription("");
     setTutorial("");
     setShowCreate(false);
@@ -206,6 +269,7 @@ export default function AdminProductsPage() {
   }
 
   function startEditProduct(p: ProductItem) {
+    const meta = extractProductSourceMeta(p.supplierConfig);
     setEditingProductId(p.id);
     setProductDraft({
       categoryId: p.categoryId,
@@ -217,13 +281,28 @@ export default function AdminProductsPage() {
       description: p.description,
       tutorial: p.tutorial ?? "",
       sort: p.sort,
+      defaultShopName: meta.defaultShopName ?? "",
+      defaultSourceUrl: meta.defaultSourceUrl ?? "",
+      compareUrl: meta.compareUrl ?? "",
     });
   }
 
   async function saveEditProduct(id: string) {
+    if (productDraft.defaultSourceUrl.trim() && !sanitizeHttpUrl(productDraft.defaultSourceUrl)) {
+      return setError("主货源商品链接必须以 http:// 或 https:// 开头");
+    }
+    if (productDraft.compareUrl.trim() && !sanitizeHttpUrl(productDraft.compareUrl)) {
+      return setError("比价备选页链接必须以 http:// 或 https:// 开头");
+    }
     setSavingProduct(true);
     setError("");
     try {
+      const existingProduct = products.find((item) => item.id === id);
+      const nextSupplierConfig = mergeProductSourceMeta(existingProduct?.supplierConfig, {
+        defaultShopName: productDraft.defaultShopName.trim() || undefined,
+        defaultSourceUrl: productDraft.defaultSourceUrl.trim() || undefined,
+        compareUrl: productDraft.compareUrl.trim() || undefined,
+      });
       const normalizedSlug = normalizeProductSlug(
         productDraft.slug.trim() || productDraft.nameEn.trim() || productDraft.name.trim()
       );
@@ -240,12 +319,13 @@ export default function AdminProductsPage() {
           description: productDraft.description,
           tutorial: productDraft.tutorial || null,
           sort: Number(productDraft.sort) || 0,
+          supplierConfig: Object.keys(nextSupplierConfig).length > 0 ? nextSupplierConfig : null,
         }),
       });
       const d = await res.json();
       if (!res.ok) return setError(d.error || "保存商品失败");
       setEditingProductId(null);
-      flashNotice("商品信息已保存，前台实时更新");
+      flashNotice("商品信息与货源配置已保存，前台实时更新");
       void reload();
     } finally {
       setSavingProduct(false);
@@ -282,6 +362,8 @@ export default function AdminProductsPage() {
   }
 
   function startEditSku(product: ProductItem, sku: SkuItem) {
+    const meta = extractProductSourceMeta(product.supplierConfig);
+    const exactSource = meta.skuSources?.[sku.id];
     setEditingSkuId(sku.id);
     setSkuEditDraft({
       name: sku.name,
@@ -294,6 +376,10 @@ export default function AdminProductsPage() {
             ? String(sku.newapiQuota ?? 5000000)
             : "",
       status: sku.status === "INACTIVE" ? "INACTIVE" : "ACTIVE",
+      sourceShopName: exactSource?.shopName ?? "",
+      sourceUrl: exactSource?.url ?? "",
+      sourceCostPrice: exactSource?.costPrice ?? "",
+      sourceNote: exactSource?.note ?? "",
     });
   }
 
@@ -301,6 +387,10 @@ export default function AdminProductsPage() {
     const priceNum = Number(skuEditDraft.price);
     if (!skuEditDraft.name.trim() || !Number.isFinite(priceNum) || priceNum < 0) {
       return setError("请输入有效的 SKU 名称和价格");
+    }
+    const trimmedSourceUrl = skuEditDraft.sourceUrl.trim();
+    if (trimmedSourceUrl && !sanitizeHttpUrl(trimmedSourceUrl)) {
+      return setError("对应店铺商品链接必须以 http:// 或 https:// 开头");
     }
     setSavingSku(true);
     setError("");
@@ -326,8 +416,37 @@ export default function AdminProductsPage() {
       });
       const d = await res.json();
       if (!res.ok) return setError(d.error || "修改价格失败");
+
+      const nextSupplierConfig = upsertSkuSourceInConfig(
+        product.supplierConfig,
+        skuId,
+        trimmedSourceUrl
+          ? {
+              url: trimmedSourceUrl,
+              shopName: skuEditDraft.sourceShopName.trim() || undefined,
+              costPrice: skuEditDraft.sourceCostPrice.trim() || undefined,
+              note: skuEditDraft.sourceNote.trim() || undefined,
+            }
+          : null
+      );
+      const prevSerialized = JSON.stringify(product.supplierConfig ?? {});
+      const nextSerialized = JSON.stringify(nextSupplierConfig);
+      if (prevSerialized !== nextSerialized) {
+        const cfgRes = await fetch(`/api/admin/products/${product.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            supplierConfig: Object.keys(nextSupplierConfig).length > 0 ? nextSupplierConfig : null,
+          }),
+        });
+        const cfgJson = await cfgRes.json();
+        if (!cfgRes.ok) {
+          return setError(cfgJson.error || "价格已保存，但更新 SKU 货源链接失败");
+        }
+      }
+
       setEditingSkuId(null);
-      flashNotice(`价格已更新为 ¥${priceNum.toFixed(2)}，前台即时生效`);
+      flashNotice(`规格已更新（现价 ¥${priceNum.toFixed(2)}），前台与后台货源已同步`);
       void reload();
     } finally {
       setSavingSku(false);
@@ -360,16 +479,35 @@ export default function AdminProductsPage() {
     }
   }
 
-  const filteredProducts = products.filter((p) => {
+  const statusScopedProducts = products.filter((p) =>
+    statusFilter === "ALL" ? true : p.status === statusFilter
+  );
+
+  const filteredProducts = statusScopedProducts.filter((p) => {
     if (filterCat !== "all" && p.categoryId !== filterCat) return false;
     const q = searchQ.trim().toLowerCase();
     if (!q) return true;
+    const sourceMeta = extractProductSourceMeta(p.supplierConfig);
+    const sourceMatch =
+      (sourceMeta.defaultShopName?.toLowerCase().includes(q) ?? false) ||
+      (sourceMeta.defaultSourceUrl?.toLowerCase().includes(q) ?? false) ||
+      (sourceMeta.compareUrl?.toLowerCase().includes(q) ?? false) ||
+      Object.values(sourceMeta.skuSources ?? {}).some(
+        (entry) =>
+          entry.url.toLowerCase().includes(q) ||
+          (entry.shopName?.toLowerCase().includes(q) ?? false) ||
+          (entry.note?.toLowerCase().includes(q) ?? false)
+      );
     return (
       p.name.toLowerCase().includes(q) ||
       p.slug.toLowerCase().includes(q) ||
-      p.skus.some((s) => s.name.toLowerCase().includes(q))
+      p.skus.some((s) => s.name.toLowerCase().includes(q)) ||
+      sourceMatch
     );
   });
+
+  const activeTotalCount = products.filter((p) => p.status === "ACTIVE").length;
+  const inactiveTotalCount = products.length - activeTotalCount;
 
   return (
     <div className="space-y-6">
@@ -476,6 +614,23 @@ export default function AdminProductsPage() {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
+            <Input
+              placeholder="主货源店铺名（仅后台可见，选填）"
+              value={createShopName}
+              onChange={(e) => setCreateShopName(e.target.value)}
+            />
+            <Input
+              className="sm:col-span-2"
+              placeholder="主货源商品链接（https://...，仅后台可见）"
+              value={createSourceUrl}
+              onChange={(e) => setCreateSourceUrl(e.target.value)}
+            />
+            <Input
+              className="sm:col-span-3"
+              placeholder="比价备选页链接（如 https://aiprice.club/market/category/...，选填）"
+              value={createCompareUrl}
+              onChange={(e) => setCreateCompareUrl(e.target.value)}
+            />
             <Textarea
               className="sm:col-span-3"
               placeholder="使用说明 / 教程（每行一步，将在商品详情页自动渲染为交互清单）"
@@ -498,47 +653,75 @@ export default function AdminProductsPage() {
       )}
 
       {/* Filter & Search Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.08] bg-white p-2.5 dark:border-white/10 dark:bg-[#10121a]">
-        <div className="flex flex-wrap items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setFilterCat("all")}
-            className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-              filterCat === "all"
-                ? "bg-[#09090b] text-white dark:bg-white dark:text-[#09090b]"
-                : "text-zinc-500 hover:bg-black/[0.05] hover:text-[#09090b] dark:text-zinc-400 dark:hover:text-white"
-            }`}
-          >
-            全部 ({products.length})
-          </button>
-          {categories.map((c) => {
-            const count = products.filter((p) => p.categoryId === c.id).length;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setFilterCat(c.id)}
-                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
-                  filterCat === c.id
-                    ? "bg-[#09090b] text-white dark:bg-white dark:text-[#09090b]"
-                    : "text-zinc-500 hover:bg-black/[0.05] hover:text-[#09090b] dark:text-zinc-400 dark:hover:text-white"
-                }`}
-              >
-                {c.name} ({count})
-              </button>
-            );
-          })}
+      <div className="space-y-2.5 rounded-2xl border border-black/[0.08] bg-white p-2.5 dark:border-white/10 dark:bg-[#10121a]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setFilterCat("all")}
+              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                filterCat === "all"
+                  ? "bg-[#09090b] text-white dark:bg-white dark:text-[#09090b]"
+                  : "text-zinc-500 hover:bg-black/[0.05] hover:text-[#09090b] dark:text-zinc-400 dark:hover:text-white"
+              }`}
+            >
+              全部分类 ({statusScopedProducts.length})
+            </button>
+            {categories.map((c) => {
+              const count = statusScopedProducts.filter((p) => p.categoryId === c.id).length;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setFilterCat(c.id)}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+                    filterCat === c.id
+                      ? "bg-[#09090b] text-white dark:bg-white dark:text-[#09090b]"
+                      : "text-zinc-500 hover:bg-black/[0.05] hover:text-[#09090b] dark:text-zinc-400 dark:hover:text-white"
+                  }`}
+                >
+                  {c.name} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+            <input
+              type="text"
+              value={searchQ}
+              onChange={(e) => setSearchQ(e.target.value)}
+              placeholder="搜索商品 / SKU / 货源店铺..."
+              className="h-9 w-full rounded-xl border border-black/[0.09] bg-[#faf9f6] pl-8 pr-3 text-xs outline-none focus:border-[#09090b] dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
+            />
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-56">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-          <input
-            type="text"
-            value={searchQ}
-            onChange={(e) => setSearchQ(e.target.value)}
-            placeholder="搜索商品或 SKU..."
-            className="h-9 w-full rounded-xl border border-black/[0.09] bg-[#faf9f6] pl-8 pr-3 text-xs outline-none focus:border-[#09090b] dark:border-white/10 dark:bg-white/[0.04] dark:text-white"
-          />
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-black/[0.05] pt-2 dark:border-white/[0.07]">
+          <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
+            上架状态:
+          </span>
+          {(
+            [
+              { key: "ACTIVE", label: `在售 (${activeTotalCount})` },
+              { key: "ALL", label: `全部 (${products.length})` },
+              { key: "INACTIVE", label: `已下架 (${inactiveTotalCount})` },
+            ] as const
+          ).map((st) => (
+            <button
+              key={st.key}
+              type="button"
+              onClick={() => setStatusFilter(st.key)}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                statusFilter === st.key
+                  ? "bg-emerald-600 text-white dark:bg-emerald-500"
+                  : "bg-black/[0.04] text-zinc-600 hover:bg-black/[0.08] dark:bg-white/[0.05] dark:text-zinc-300"
+              }`}
+            >
+              {st.label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -546,6 +729,7 @@ export default function AdminProductsPage() {
       <div className="space-y-4">
         {filteredProducts.map((p) => {
           const isEditingThisProduct = editingProductId === p.id;
+          const sourceMeta = extractProductSourceMeta(p.supplierConfig);
           return (
             <Card key={p.id} className="p-5 space-y-4">
               {/* Product Header */}
@@ -565,6 +749,35 @@ export default function AdminProductsPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {sourceMeta.defaultSourceUrl && (
+                    <a
+                      href={sourceMeta.defaultSourceUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      title={
+                        sourceMeta.defaultShopName
+                          ? `${sourceMeta.defaultShopName} (${sourceMeta.defaultSourceUrl})`
+                          : sourceMeta.defaultSourceUrl
+                      }
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/[0.15] dark:text-emerald-300"
+                    >
+                      <Store className="h-3.5 w-3.5" />
+                      去进货店铺
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  )}
+                  {sourceMeta.compareUrl && (
+                    <a
+                      href={sourceMeta.compareUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      title={sourceMeta.compareUrl}
+                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-black/[0.08] bg-[#faf9f6] px-2.5 text-xs font-semibold text-zinc-700 transition-colors hover:border-black/25 hover:text-[#09090b] dark:border-white/10 dark:bg-white/[0.04] dark:text-zinc-300 dark:hover:text-white"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      比价备选
+                    </a>
+                  )}
                   {p.status === "ACTIVE" && (
                     <a
                       href={`/products/${encodeURIComponent(p.slug)}`}
@@ -690,6 +903,29 @@ export default function AdminProductsPage() {
                         setProductDraft((d) => ({ ...d, tutorial: e.target.value }))
                       }
                     />
+                    <Input
+                      placeholder="主货源店铺名（仅后台可见）"
+                      value={productDraft.defaultShopName}
+                      onChange={(e) =>
+                        setProductDraft((d) => ({ ...d, defaultShopName: e.target.value }))
+                      }
+                    />
+                    <Input
+                      className="sm:col-span-2"
+                      placeholder="主货源商品链接（https://...）"
+                      value={productDraft.defaultSourceUrl}
+                      onChange={(e) =>
+                        setProductDraft((d) => ({ ...d, defaultSourceUrl: e.target.value }))
+                      }
+                    />
+                    <Input
+                      className="sm:col-span-3"
+                      placeholder="比价备选页链接（https://aiprice.club/...）"
+                      value={productDraft.compareUrl}
+                      onChange={(e) =>
+                        setProductDraft((d) => ({ ...d, compareUrl: e.target.value }))
+                      }
+                    />
                   </div>
                   <div className="flex items-center gap-2">
                     <Button
@@ -722,6 +958,7 @@ export default function AdminProductsPage() {
                 <div className="space-y-2">
                   {p.skus.map((s) => {
                     const isEditing = editingSkuId === s.id;
+                    const resolved = resolveSkuSource(p.supplierConfig, s.id);
                     if (isEditing) {
                       return (
                         <div
@@ -804,6 +1041,61 @@ export default function AdminProductsPage() {
                             </div>
                           </div>
 
+                          <div className="grid gap-2.5 border-t border-black/[0.06] pt-2.5 sm:grid-cols-12 items-end dark:border-white/[0.08]">
+                            <div className="sm:col-span-3 space-y-1">
+                              <label className="text-[11px] font-semibold text-zinc-500">
+                                对应进货店铺名
+                              </label>
+                              <Input
+                                placeholder="如 嘀嗒AI-代理专用店铺"
+                                value={skuEditDraft.sourceShopName}
+                                onChange={(e) =>
+                                  setSkuEditDraft((d) => ({ ...d, sourceShopName: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div className="sm:col-span-5 space-y-1">
+                              <label className="text-[11px] font-semibold text-zinc-500">
+                                对应店铺商品链接（https://...）
+                              </label>
+                              <Input
+                                placeholder="留空则清除该 SKU 绑定 / 回退默认货源"
+                                value={skuEditDraft.sourceUrl}
+                                onChange={(e) =>
+                                  setSkuEditDraft((d) => ({ ...d, sourceUrl: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div className="sm:col-span-2 space-y-1">
+                              <label className="text-[11px] font-semibold text-zinc-500">
+                                进货参考价 (¥)
+                              </label>
+                              <Input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                placeholder="15.00"
+                                className="font-mono"
+                                value={skuEditDraft.sourceCostPrice}
+                                onChange={(e) =>
+                                  setSkuEditDraft((d) => ({ ...d, sourceCostPrice: e.target.value }))
+                                }
+                              />
+                            </div>
+                            <div className="sm:col-span-2 space-y-1">
+                              <label className="text-[11px] font-semibold text-zinc-500">
+                                货源备注（选填）
+                              </label>
+                              <Input
+                                placeholder="充值说明/质保"
+                                value={skuEditDraft.sourceNote}
+                                onChange={(e) =>
+                                  setSkuEditDraft((d) => ({ ...d, sourceNote: e.target.value }))
+                                }
+                              />
+                            </div>
+                          </div>
+
                           <div className="flex items-center gap-2">
                             <Button
                               size="sm"
@@ -811,7 +1103,7 @@ export default function AdminProductsPage() {
                               onClick={() => saveEditSku(p, s.id)}
                             >
                               <Check className="h-3.5 w-3.5" />
-                              {savingSku ? "保存中..." : "保存价格"}
+                              {savingSku ? "保存中..." : "保存规格与货源"}
                             </Button>
                             <Button
                               size="sm"
@@ -862,6 +1154,46 @@ export default function AdminProductsPage() {
                               </span>
                             );
                           })()}
+                          {resolved.url ? (
+                            <span className="inline-flex items-center gap-1">
+                              <a
+                                href={resolved.url}
+                                target="_blank"
+                                rel="noreferrer noopener"
+                                title={
+                                  [resolved.shopName, resolved.note, resolved.url]
+                                    .filter(Boolean)
+                                    .join(" | ")
+                                }
+                                className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/[0.08] px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/[0.16] dark:text-emerald-300"
+                              >
+                                <Store className="h-3 w-3 shrink-0" />
+                                进货: {resolved.shopName || "打开店铺"}
+                                {resolved.costPrice ? ` · 参考¥${resolved.costPrice}` : ""}
+                                {!resolved.isExactSku && (
+                                  <span className="opacity-70">(商品默认)</span>
+                                )}
+                                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => void copyUrl(s.id, resolved.url!)}
+                                title="复制进货店铺链接"
+                                aria-label="复制进货店铺链接"
+                                className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-black/[0.08] bg-white text-zinc-500 transition-colors hover:border-black/25 hover:text-[#09090b] cursor-pointer dark:border-white/10 dark:bg-white/[0.05] dark:text-zinc-300"
+                              >
+                                {copiedUrlKey === s.id ? (
+                                  <Check className="h-3 w-3 text-emerald-500" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                              </button>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-full border border-black/[0.08] bg-black/[0.03] px-2.5 py-0.5 text-[11px] text-zinc-400 dark:border-white/10 dark:bg-white/[0.04]">
+                              未绑货源链接
+                            </span>
+                          )}
                           {s.status !== "ACTIVE" && <Badge variant="danger">已停售</Badge>}
                         </div>
 

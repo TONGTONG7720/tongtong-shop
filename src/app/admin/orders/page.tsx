@@ -7,16 +7,20 @@ import {
   Check,
   Copy,
   Download,
+  ExternalLink,
   Eye,
+  Link2,
   Mail,
   RefreshCw,
   RotateCcw,
   Search,
   Send,
   ShoppingCart,
+  Store,
   X,
   XCircle,
 } from "lucide-react";
+import { resolveSkuSource } from "@/lib/supplier-sources";
 import { Badge, Button, Card, Input } from "@/components/ui/primitives";
 
 interface AdminOrderItem {
@@ -35,7 +39,15 @@ interface AdminOrderItem {
   createdAt: string;
   user: { email: string; nickname?: string | null } | null;
   agent: { email: string; affCode: string } | null;
-  sku?: { name: string; product?: { name: string; slug: string } | null } | null;
+  sku?: {
+    id?: string;
+    name: string;
+    product?: {
+      name: string;
+      slug: string;
+      supplierConfig?: Record<string, unknown> | null;
+    } | null;
+  } | null;
 }
 
 const STATUS_TABS = [
@@ -449,6 +461,23 @@ export default function AdminOrdersPage() {
                         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
                           {o.sku?.name ?? "-"} × {o.quantity}
                         </p>
+                        {(() => {
+                          const src = resolveSkuSource(o.sku?.product?.supplierConfig, o.sku?.id);
+                          if (!src.url) return null;
+                          return (
+                            <a
+                              href={src.url}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              title={src.note || src.url}
+                              className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                            >
+                              <Store className="h-3 w-3" />
+                              去货源店铺拿货{src.shopName ? ` (${src.shopName})` : ""}
+                              <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          );
+                        })()}
                       </td>
 
                       <td className="px-4 py-3.5">
@@ -666,6 +695,89 @@ export default function AdminOrdersPage() {
                     <p className="text-zinc-700 dark:text-zinc-200">{activeOrder.receipt}</p>
                   </div>
                 )}
+
+                {/* Supplier Source Quick-Jump Card */}
+                {(() => {
+                  const activeOrderSource = resolveSkuSource(
+                    activeOrder.sku?.product?.supplierConfig,
+                    activeOrder.sku?.id
+                  );
+                  if (!activeOrderSource.url && !activeOrderSource.compareUrl) return null;
+                  return (
+                    <div className="space-y-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.06] p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-300">
+                          <Store className="h-4 w-4" />
+                          <span>货源店铺直达 · 去充值 / 拿货</span>
+                        </div>
+                        <Badge variant="outline">
+                          {activeOrderSource.isExactSku ? "对应规格货源" : "商品默认货源"}
+                        </Badge>
+                      </div>
+
+                      <div className="space-y-1 text-[11px] text-zinc-700 dark:text-zinc-300">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-[#09090b] dark:text-white">
+                            {activeOrderSource.shopName || "已绑定货源店铺"}
+                          </span>
+                          {activeOrderSource.costPrice && (
+                            <span className="rounded-full bg-white/80 px-2 py-0.5 font-mono font-bold text-emerald-700 dark:bg-white/10 dark:text-emerald-300">
+                              参考进货价 ¥{activeOrderSource.costPrice}
+                            </span>
+                          )}
+                        </div>
+                        {activeOrderSource.note && (
+                          <p className="text-zinc-600 dark:text-zinc-400">{activeOrderSource.note}</p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {activeOrderSource.url && (
+                          <>
+                            <a
+                              href={activeOrderSource.url}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-xs font-bold text-white shadow-xs transition-colors hover:bg-emerald-700"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              前往对应店铺商品页去充值
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => void copyText("source-url", activeOrderSource.url!)}
+                              className="inline-flex h-8 items-center gap-1 rounded-xl border border-black/[0.1] bg-white px-2.5 text-xs font-semibold text-zinc-700 hover:border-black/25 cursor-pointer dark:border-white/15 dark:bg-white/[0.06] dark:text-zinc-200"
+                            >
+                              {copiedKey === "source-url" ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                                  已复制链接
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" />
+                                  复制链接
+                                </>
+                              )}
+                            </button>
+                          </>
+                        )}
+                        {activeOrderSource.compareUrl && (
+                          <a
+                            href={activeOrderSource.compareUrl}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            className="inline-flex h-8 items-center gap-1 rounded-xl border border-black/[0.1] bg-white px-2.5 text-xs font-semibold text-zinc-700 hover:border-black/25 dark:border-white/15 dark:bg-white/[0.06] dark:text-zinc-200"
+                          >
+                            <Link2 className="h-3.5 w-3.5" />
+                            缺货/涨价？去 AI价网挑备选店
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Manual Fulfillment Box */}
                 {activeOrder.deliveryType === "MANUAL" &&

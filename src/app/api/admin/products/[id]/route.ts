@@ -51,6 +51,10 @@ export async function PATCH(
           ? String(body.commissionRate)
           : null;
     }
+    if ("supplierConfig" in body) {
+      data.supplierConfig =
+        body.supplierConfig === null ? Prisma.DbNull : (body.supplierConfig as unknown as object);
+    }
     const item = await prisma.product.update({
       where: { id },
       data: data as never,

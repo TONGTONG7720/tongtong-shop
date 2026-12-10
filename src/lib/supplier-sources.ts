@@ -1,0 +1,199 @@
+/**
+ * Utilities for storing and resolving upstream shop URLs inside `Product.supplierConfig`.
+ * Kept strictly for admin/staff backend workflows; never expose to public storefront props.
+ */
+
+export interface SkuSourceLink {
+  url: string;
+  shopName?: string;
+  costPrice?: string;
+  note?: string;
+}
+
+export interface ProductSourceMeta {
+  compareUrl?: string;
+  defaultSourceUrl?: string;
+  defaultShopName?: string;
+  skuSources?: Record<string, SkuSourceLink>;
+}
+
+export interface ResolvedSkuSource {
+  url?: string;
+  shopName?: string;
+  costPrice?: string;
+  note?: string;
+  compareUrl?: string;
+  isExactSku: boolean;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function trimOptionalText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/**
+ * Validates that a candidate URL uses HTTP or HTTPS before storing or rendering hrefs.
+ */
+export function sanitizeHttpUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+function sanitizeSkuSourceLink(raw: unknown): SkuSourceLink | undefined {
+  if (!isPlainRecord(raw)) return undefined;
+  const url = sanitizeHttpUrl(raw.url);
+  if (!url) return undefined;
+
+  const shopName = trimOptionalText(raw.shopName);
+  const costPrice = trimOptionalText(raw.costPrice);
+  const note = trimOptionalText(raw.note);
+
+  return {
+    url,
+    ...(shopName ? { shopName } : {}),
+    ...(costPrice ? { costPrice } : {}),
+    ...(note ? { note } : {}),
+  };
+}
+
+/**
+ * Safely parses supplier link metadata from arbitrary `Product.supplierConfig` JSON.
+ */
+export function extractProductSourceMeta(supplierConfig: unknown): ProductSourceMeta {
+  if (!isPlainRecord(supplierConfig)) return {};
+
+  const compareUrl = sanitizeHttpUrl(supplierConfig.compareUrl);
+  const defaultSourceUrl = sanitizeHttpUrl(supplierConfig.defaultSourceUrl);
+  const defaultShopName = trimOptionalText(supplierConfig.defaultShopName);
+
+  let skuSources: Record<string, SkuSourceLink> | undefined;
+  if (isPlainRecord(supplierConfig.skuSources)) {
+    const cleaned: Record<string, SkuSourceLink> = {};
+    for (const [skuId, rawEntry] of Object.entries(supplierConfig.skuSources)) {
+      const entry = sanitizeSkuSourceLink(rawEntry);
+      if (entry) cleaned[skuId] = entry;
+    }
+    if (Object.keys(cleaned).length > 0) {
+      skuSources = cleaned;
+    }
+  }
+
+  return {
+    ...(compareUrl ? { compareUrl } : {}),
+    ...(defaultSourceUrl ? { defaultSourceUrl } : {}),
+    ...(defaultShopName ? { defaultShopName } : {}),
+    ...(skuSources ? { skuSources } : {}),
+  };
+}
+
+/**
+ * Resolves the best supplier URL for a given SKU, preferring exact SKU link then product default.
+ */
+export function resolveSkuSource(
+  supplierConfig: unknown,
+  skuId?: string | null
+): ResolvedSkuSource {
+  const meta = extractProductSourceMeta(supplierConfig);
+  const exact = skuId ? meta.skuSources?.[skuId] : undefined;
+
+  if (exact) {
+    return {
+      url: exact.url,
+      shopName: exact.shopName ?? meta.defaultShopName,
+      costPrice: exact.costPrice,
+      note: exact.note,
+      compareUrl: meta.compareUrl,
+      isExactSku: true,
+    };
+  }
+
+  return {
+    ...(meta.defaultSourceUrl ? { url: meta.defaultSourceUrl } : {}),
+    ...(meta.defaultShopName ? { shopName: meta.defaultShopName } : {}),
+    ...(meta.compareUrl ? { compareUrl: meta.compareUrl } : {}),
+    isExactSku: false,
+  };
+}
+
+/**
+ * Merges product-level supplier metadata into `existingConfig` without dropping unrelated keys or `skuSources`.
+ */
+export function mergeProductSourceMeta(
+  existingConfig: unknown,
+  patch: Partial<ProductSourceMeta>
+): Record<string, unknown> {
+  const next: Record<string, unknown> = isPlainRecord(existingConfig)
+    ? { ...existingConfig }
+    : {};
+
+  if ("compareUrl" in patch) {
+    const clean = sanitizeHttpUrl(patch.compareUrl);
+    if (clean) next.compareUrl = clean;
+    else delete next.compareUrl;
+  }
+
+  if ("defaultSourceUrl" in patch) {
+    const clean = sanitizeHttpUrl(patch.defaultSourceUrl);
+    if (clean) next.defaultSourceUrl = clean;
+    else delete next.defaultSourceUrl;
+  }
+
+  if ("defaultShopName" in patch) {
+    const clean = trimOptionalText(patch.defaultShopName);
+    if (clean) next.defaultShopName = clean;
+    else delete next.defaultShopName;
+  }
+
+  if ("skuSources" in patch) {
+    const current = extractProductSourceMeta(next).skuSources ?? {};
+    const merged: Record<string, SkuSourceLink> = { ...current };
+    if (patch.skuSources) {
+      for (const [skuId, rawEntry] of Object.entries(patch.skuSources)) {
+        const clean = sanitizeSkuSourceLink(rawEntry);
+        if (clean) merged[skuId] = clean;
+        else delete merged[skuId];
+      }
+    }
+    if (Object.keys(merged).length > 0) next.skuSources = merged;
+    else delete next.skuSources;
+  }
+
+  return next;
+}
+
+/**
+ * Sets or removes a single SKU's supplier source entry while preserving all other config fields.
+ */
+export function upsertSkuSourceInConfig(
+  existingConfig: unknown,
+  skuId: string,
+  entry: SkuSourceLink | null
+): Record<string, unknown> {
+  const next: Record<string, unknown> = isPlainRecord(existingConfig)
+    ? { ...existingConfig }
+    : {};
+  const existingSources = extractProductSourceMeta(existingConfig).skuSources ?? {};
+  const nextSources: Record<string, SkuSourceLink> = { ...existingSources };
+
+  const clean = entry ? sanitizeSkuSourceLink(entry) : undefined;
+  if (clean) {
+    nextSources[skuId] = clean;
+  } else {
+    delete nextSources[skuId];
+  }
+
+  if (Object.keys(nextSources).length > 0) {
+    next.skuSources = nextSources;
+  } else {
+    delete next.skuSources;
+  }
+
+  return next;
+}
