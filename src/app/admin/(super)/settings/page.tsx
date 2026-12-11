@@ -6,7 +6,7 @@ import {
   Bell,
   Check,
   Coins,
-  CreditCard,
+  Copy,
   Eye,
   EyeOff,
   Globe,
@@ -30,7 +30,7 @@ const TABS = [
   { key: "site", label: "站点品牌", desc: "店铺名称、Logo 路径与页脚声明", icon: Globe },
   { key: "pricing", label: "自动加价与跟价", desc: "默认利润加价比例、定时跟价频率与防错价保护", icon: TrendingUp },
   { key: "remoteSetup", label: "远程协助 / 二维码", desc: "免费 1v1 远程装机二维码与文案", icon: QrCode },
-  { key: "yipay", label: "彩虹易支付", desc: "线上支付宝 / 微信收款商户对接", icon: CreditCard },
+  { key: "qrPay", label: "自有收款码", desc: "0手续费支付宝 / 微信经营码与自动回调", icon: QrCode },
   { key: "cryptoPay", label: "加密货币 (USDT)", desc: "零手续费链上 USDT-TRC20 / BEP20 直收", icon: Coins },
   { key: "mockPay", label: "模拟支付", desc: "本地开发与演示用快速模拟支付开关", icon: Sparkles },
   { key: "smtp", label: "SMTP 邮件", desc: "自动发卡回执与验证码邮件发信服务", icon: Mail },
@@ -98,22 +98,31 @@ const FIELD_META: Record<
   serviceHours: { label: "在线服务时间", hint: "如：每天 09:00 - 24:00 实时响应" },
   supportTools: { label: "支持的远程软件", hint: "如：ToDesk / 向日葵 / 腾讯会议" },
   note: { label: "加好友备注提醒", multiline: true, hint: "提示买家发送订单号加快核验" },
-  // yipay
-  gatewayUrl: {
-    label: "易支付网关地址",
-    hint: "如 https://pay.mars-coder.cn（末尾不带斜杠，使用 V1 接口 submit.php）",
+  // qrPay
+  alipayEnabled: { label: "开启支付宝经营码收款" },
+  alipayQrUrl: { label: "支付宝经营码图片路径", hint: "上方上传经营码后会自动回填此路径，也支持自定义 https 图片地址" },
+  alipayAccountName: { label: "支付宝收款方核对名称（选填）", hint: "例如：*明 / 瞳瞳科技，展示在收银台供买家核对防骗" },
+  wxpayEnabled: { label: "开启微信经营码收款" },
+  wxpayQrUrl: { label: "微信经营码图片路径", hint: "上方上传经营码后会自动回填此路径，也支持自定义 https 图片地址" },
+  wxpayAccountName: { label: "微信收款方核对名称（选填）", hint: "例如：**店，展示在收银台供买家核对" },
+  offsetMode: {
+    label: "同金额撞单微调方向",
+    hint: "同时有多笔相同金额订单待支付时，系统自动微调分位实付金额防撞单（单人下单默认不微调）",
   },
-  pid: {
-    label: "商户 PID",
-    hint: "在商户后台「个人资料 -> API信息」查看数字商户 ID",
+  maxOffsetCents: {
+    label: "最大并发尾数浮动范围（分）",
+    hint: "建议 20（即最多 ±0.20 元浮动，支持同金额同渠道最多 40+ 并发同时扫码）",
   },
-  key: {
-    label: "商户通讯密钥 (Key)",
-    hint: "复制 V1 接口 32 位 MD5 商户密钥（勿填 RSA 密钥）",
+  webhookEnabled: {
+    label: "开启手机收款通知自动回调",
+    hint: "开启后支持备用安卓机将「支付宝/微信到账通知」自动推送至下方 Webhook 秒核销；未开启则用后台「确认收款」",
+  },
+  webhookSecret: {
+    label: "Webhook 自动回调通讯密钥",
+    hint: "至少 12 位随机字符串，用于验证通知转发器请求或 V免签 MD5 签名",
     secret: true,
   },
-  alipayEnabled: { label: "开启支付宝收款" },
-  wxpayEnabled: { label: "开启微信收款" },
+  noticeText: { label: "收银台防风控提示文案", multiline: true },
   // cryptoPay
   usdtRate: {
     label: "USDT 折算汇率（1 USDT = 多少元人民币）",
@@ -191,11 +200,14 @@ export default function AdminSettingsPage() {
   const [runningPricing, setRunningPricing] = React.useState<
     "syncNow" | "recalcAll" | "checkStockNow" | null
   >(null);
-  const [uploadingQr, setUploadingQr] = React.useState(false);
+  const [uploadingSlot, setUploadingSlot] = React.useState<"remote" | "alipay" | "wxpay" | null>(null);
+  const [originUrl, setOriginUrl] = React.useState("");
+  const [copiedWebhook, setCopiedWebhook] = React.useState(false);
   const [msg, setMsg] = React.useState("");
   const [err, setErr] = React.useState("");
 
   React.useEffect(() => {
+    setOriginUrl(window.location.origin);
     fetch("/api/admin/settings")
       .then((r) => r.json())
       .then((d) => {
@@ -238,7 +250,7 @@ export default function AdminSettingsPage() {
   }
 
   async function testIntegration(
-    type: "smtp" | "newapi" | "telegram" | "wecom" | "yipay" | "cryptoPay"
+    type: "smtp" | "newapi" | "telegram" | "wecom" | "qrPay" | "cryptoPay"
   ) {
     setTesting(true);
     setMsg("");
@@ -249,7 +261,7 @@ export default function AdminSettingsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           type,
-          draft: type === "yipay" || type === "cryptoPay" ? settings?.[type] : undefined,
+          draft: type === "qrPay" || type === "cryptoPay" ? settings?.[type] : undefined,
         }),
       });
       const d = await res.json();
@@ -289,26 +301,41 @@ export default function AdminSettingsPage() {
     }
   }
 
-  async function handleQrUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadingQr(true);
+  async function uploadQrSlot(slot: "remote" | "alipay" | "wxpay", file: File) {
+    setUploadingSlot(slot);
     setMsg("");
     setErr("");
     try {
       const fd = new FormData();
+      fd.append("slot", slot);
       fd.append("file", file);
       const res = await fetch("/api/admin/upload-qr", { method: "POST", body: fd });
       const d = await res.json();
       if (res.ok && d.qrCodeUrl) {
-        updateField("remoteSetup", "qrCodeUrl", d.qrCodeUrl);
-        setMsg(`微信二维码已上传生效：${d.qrCodeUrl}`);
+        if (slot === "alipay") {
+          updateField("qrPay", "alipayQrUrl", d.qrCodeUrl);
+          setMsg("支付宝经营码已上传并持久生效");
+        } else if (slot === "wxpay") {
+          updateField("qrPay", "wxpayQrUrl", d.qrCodeUrl);
+          setMsg("微信经营码已上传并持久生效");
+        } else {
+          updateField("remoteSetup", "qrCodeUrl", d.qrCodeUrl);
+          setMsg(`微信二维码已上传生效：${d.qrCodeUrl}`);
+        }
       } else {
         setErr(d.error || "上传失败");
       }
     } finally {
-      setUploadingQr(false);
+      setUploadingSlot(null);
     }
+  }
+
+  function generateWebhookSecret() {
+    const buf = new Uint8Array(16);
+    window.crypto.getRandomValues(buf);
+    const hex = Array.from(buf, (b) => b.toString(16).padStart(2, "0")).join("");
+    updateField("qrPay", "webhookSecret", hex);
+    setMsg("已生成 32 位随机 Webhook 通讯密钥，请点击「保存此页设置」生效");
   }
 
   if (err && !settings) return <p className="text-sm text-red-500">{err}</p>;
@@ -432,20 +459,133 @@ export default function AdminSettingsPage() {
             </div>
           )}
 
-          {/* Yipay Setup Tips Banner */}
-          {activeTab === "yipay" && (
-            <div className="rounded-2xl border border-black/[0.08] bg-[#faf9f6] p-4 text-xs leading-relaxed text-zinc-600 space-y-1.5 dark:border-white/10 dark:bg-white/[0.03] dark:text-zinc-300">
-              <p className="font-bold text-[#09090b] dark:text-white">
-                彩虹易支付（如 pay.mars-coder.cn）接入说明
-              </p>
-              <p>
-                1. 网关地址填 <code className="font-mono font-semibold">https://pay.mars-coder.cn</code>，到商户后台【个人资料 → API信息】复制{" "}
-                <strong className="text-[#09090b] dark:text-white">商户 ID（PID）</strong> 与{" "}
-                <strong className="text-[#09090b] dark:text-white">32 位 MD5 商户密钥（V1 接口）</strong>，勿填 V2 RSA 密钥。
-              </p>
-              <p>
-                2. 本地 <code className="font-mono">http://localhost:3000</code> 实测时无需内网穿透：订单详情页会自动通过同步跳回验签与后台主动查单接口自动同步支付结果并发货。
-              </p>
+          {/* Dedicated Self-Hosted Business QR Upload & Webhook Studio */}
+          {activeTab === "qrPay" && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/[0.05] p-4 text-xs leading-relaxed text-zinc-700 space-y-1.5 dark:text-zinc-200">
+                <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                  0% 手续费自有经营码直收说明（支付宝经营码 + 微信经营码）
+                </p>
+                <p>
+                  1. 款项直接进入您本人支付宝/微信账户，彻底省掉中间商 3%～8% 抽成。二维码安全存储于数据库，重新构建容器也不会丢失。
+                </p>
+                <p>
+                  2. 并发下单自动微调分位实付金额防撞单；收到手机语音/通知到账后，可在「订单管理」点击<strong>「确认收款」</strong>一键放行，也可配合下方 Webhook 自动回调秒核销。
+                </p>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                {(
+                  [
+                    {
+                      slot: "alipay" as const,
+                      title: "支付宝经营码",
+                      hint: "支持 PNG / JPG / WEBP（2MB 以内），上传后即时生效",
+                      url: String(cur.alipayQrUrl ?? ""),
+                    },
+                    {
+                      slot: "wxpay" as const,
+                      title: "微信经营码",
+                      hint: "支持微信收款商业版 / 经营收款码（2MB 以内）",
+                      url: String(cur.wxpayQrUrl ?? ""),
+                    },
+                  ] as const
+                ).map((item) => (
+                  <div
+                    key={item.slot}
+                    className="flex items-center justify-between gap-4 rounded-2xl border border-black/[0.08] bg-[#faf9f6] p-4 dark:border-white/10 dark:bg-white/[0.03]"
+                  >
+                    <div className="min-w-0 space-y-2">
+                      <p className="text-xs font-bold text-[#09090b] dark:text-white">
+                        {item.title}
+                      </p>
+                      <p className="text-[11px] text-zinc-500">{item.hint}</p>
+                      <label className="inline-flex items-center gap-2 rounded-full bg-[#09090b] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-zinc-800 cursor-pointer dark:bg-white dark:text-[#09090b]">
+                        <Upload className="h-3.5 w-3.5" />
+                        {uploadingSlot === item.slot ? "上传中..." : `上传${item.title}`}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void uploadQrSlot(item.slot, f);
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+                    {item.url ? (
+                      <div className="shrink-0 text-center">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={item.url}
+                          alt={item.title}
+                          className="h-24 w-24 rounded-xl border border-black/10 bg-white p-1 object-contain shadow-xs"
+                        />
+                        <span className="mt-1 block font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
+                          已配置
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-xl border border-dashed border-black/15 text-[11px] text-zinc-400 dark:border-white/15">
+                        未上传
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-2xl border border-black/[0.08] bg-[#faf9f6] p-4 text-xs space-y-2.5 dark:border-white/10 dark:bg-white/[0.03]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-[#09090b] dark:text-white">
+                    手机通知自动回调 Webhook 接口（可选）
+                  </span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={generateWebhookSecret}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    生成随机 32 位密钥
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 flex-1 break-all rounded-xl border border-black/[0.08] bg-white px-3 py-2 font-mono text-[11px] text-[#09090b] dark:border-white/10 dark:bg-[#0c0e15] dark:text-zinc-200">
+                    {`${originUrl || "https://你的域名"}/api/pay/qr/webhook`}
+                  </code>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      navigator.clipboard.writeText(
+                        `${originUrl || window.location.origin}/api/pay/qr/webhook`
+                      );
+                      setCopiedWebhook(true);
+                      setTimeout(() => setCopiedWebhook(false), 1800);
+                    }}
+                  >
+                    {copiedWebhook ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-500" />
+                        已复制
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        复制地址
+                      </>
+                    )}
+                  </Button>
+                </div>
+                <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  安卓端使用 SmsForwarder / MacroDroid / Tasker 监听支付宝与微信收款通知后，请求头带{" "}
+                  <code className="font-mono font-semibold">X-Webhook-Secret: 你的密钥</code> POST JSON{" "}
+                  <code className="font-mono font-semibold">{`{"packageName":"...", "title":"...", "content":"..."}`}</code>{" "}
+                  即可全自动按唯一尾数核销（也兼容 V免签 MD5 签名回调）。
+                </p>
+              </div>
             </div>
           )}
 
@@ -461,11 +601,14 @@ export default function AdminSettingsPage() {
                 </p>
                 <label className="inline-flex items-center gap-2 rounded-full bg-[#09090b] px-4 py-2 text-xs font-semibold text-white hover:bg-zinc-800 cursor-pointer dark:bg-white dark:text-[#09090b]">
                   <Upload className="h-3.5 w-3.5" />
-                  {uploadingQr ? "正在上传..." : "选择并上传二维码图片"}
+                  {uploadingSlot === "remote" ? "正在上传..." : "选择并上传二维码图片"}
                   <input
                     type="file"
                     accept="image/png,image/jpeg,image/webp"
-                    onChange={handleQrUpload}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void uploadQrSlot("remote", f);
+                    }}
                     className="hidden"
                   />
                 </label>
@@ -547,7 +690,16 @@ export default function AdminSettingsPage() {
                     <span className="font-mono text-[10px] text-zinc-400">{field}</span>
                   </div>
                   {meta.hint && <p className="text-[11px] text-zinc-500">{meta.hint}</p>}
-                  {typeof val === "number" ? (
+                  {field === "offsetMode" && activeTab === "qrPay" ? (
+                    <select
+                      value={String(val ?? "sub")}
+                      onChange={(e) => updateField(activeTab, field, e.target.value)}
+                      className="h-10 w-full rounded-xl border border-black/[0.1] bg-[#faf9f6] px-3 text-sm text-[var(--foreground)] outline-none transition-all focus:border-[#09090b] focus:bg-white dark:border-white/12 dark:bg-[#141722] dark:text-zinc-100"
+                    >
+                      <option value="sub">sub（优先减分微调，如 ¥136.50 → ¥136.49）</option>
+                      <option value="add">add（优先加分微调，如 ¥136.50 → ¥136.51）</option>
+                    </select>
+                  ) : typeof val === "number" ? (
                     <Input
                       type="number"
                       step="any"
@@ -646,9 +798,9 @@ export default function AdminSettingsPage() {
                 </Button>
               </>
             )}
-            {activeTab === "yipay" && (
-              <Button variant="outline" disabled={testing} onClick={() => void testIntegration("yipay")}>
-                测试易支付连接
+            {activeTab === "qrPay" && (
+              <Button variant="outline" disabled={testing} onClick={() => void testIntegration("qrPay")}>
+                校验收款码与回调配置
               </Button>
             )}
             {activeTab === "cryptoPay" && (

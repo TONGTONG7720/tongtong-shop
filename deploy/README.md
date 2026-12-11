@@ -37,10 +37,9 @@ docker compose logs -f app worker
 docker compose exec app npx tsx prisma/seed.ts
 ```
 
-## 6. 配置 New-API 与彩虹易支付
+## 6. 配置 New-API 与自有收款码
 1. 访问 `https://你的API域名` 完成 New-API 初始化，创建管理员 Access Token。
-2. 登录商城后台 `https://你的主域名/admin` → **系统设置**：
+2. 登录商城后台 `https://你的主域名/admin` → **系统配置中心**：
    - **New-API 对接**：填入 `http://new-api:3000`（容器内网直连）或 `https://你的API域名`、Access Token 与用户 ID（通常 `1`），点击「测试 New-API 连接」。
-   - **彩虹易支付**：填入商户网关地址、`pid`、MD5 `key`，开启支付宝/微信通道。
-   - 易支付异步回调地址为：`https://你的主域名/api/pay/yipay/notify`
+   - **自有收款码**：直接上传支付宝经营码与微信经营码，0% 抽成直收；可开启手机通知回调接口：`https://你的主域名/api/pay/qr/webhook`
    - **SMTP 邮件 / TG / 企业微信**：按需配置并点击测试按钮验证。

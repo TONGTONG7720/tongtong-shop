@@ -34,6 +34,7 @@ interface AdminOrderItem {
   needsAttention: boolean;
   guestEmail: string | null;
   formData: Record<string, string> | null;
+  productSnapshot?: Record<string, unknown> | null;
   deliveryContent: string | null;
   receipt: string | null;
   createdAt: string;
@@ -174,6 +175,25 @@ export default function AdminOrdersPage() {
     } catch {
       // ignore
     }
+  }
+
+  async function confirmPaid(id: string, orderNo: string, payAmount: string) {
+    if (
+      !window.confirm(
+        `确认已收到订单 ${orderNo} 的款项 ¥${payAmount} 吗？确认后将立即自动发卡或流转到待代充状态。`
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/admin/orders/${id}/confirm-paid`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ note: "后台核对经营码到账确认" }),
+    });
+    const d = await res.json();
+    if (!res.ok) return flash(d.error || "确认收款失败", true);
+    flash(`订单 ${orderNo} 已确认收款（¥${payAmount}）`);
+    void reload();
   }
 
   async function completeManual(id: string) {
@@ -520,11 +540,35 @@ export default function AdminOrdersPage() {
                       </td>
 
                       <td className="px-4 py-3.5 text-right font-mono text-sm font-extrabold tabular-nums text-[#09090b] dark:text-white">
-                        ¥{Number(o.totalAmount).toFixed(2)}
+                        <p>¥{Number(o.totalAmount).toFixed(2)}</p>
+                        {typeof o.productSnapshot?.qrPayAmount === "string" &&
+                          (o.status === "PENDING" || o.status === "EXPIRED") &&
+                          (o.payChannel === "alipay" || o.payChannel === "wxpay") && (
+                            <span className="mt-0.5 inline-block rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                              应收 ¥{o.productSnapshot.qrPayAmount}
+                            </span>
+                          )}
                       </td>
 
                       <td className="px-5 py-3.5 text-right">
                         <div className="inline-flex items-center gap-1.5">
+                          {(o.status === "PENDING" ||
+                            ((o.payChannel === "alipay" || o.payChannel === "wxpay") &&
+                              o.status === "EXPIRED")) && (
+                            <Button
+                              size="sm"
+                              onClick={() => {
+                                const payAmt =
+                                  typeof o.productSnapshot?.qrPayAmount === "string"
+                                    ? o.productSnapshot.qrPayAmount
+                                    : Number(o.totalAmount).toFixed(2);
+                                void confirmPaid(o.id, o.orderNo, payAmt);
+                              }}
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              确认收款
+                            </Button>
+                          )}
                           <Button
                             size="sm"
                             variant={
@@ -609,6 +653,12 @@ export default function AdminOrdersPage() {
                     <p className="mt-0.5 font-mono text-xl font-extrabold text-[#09090b] dark:text-white">
                       ¥{Number(activeOrder.totalAmount).toFixed(2)}
                     </p>
+                    {typeof activeOrder.productSnapshot?.qrPayAmount === "string" &&
+                      (activeOrder.payChannel === "alipay" || activeOrder.payChannel === "wxpay") && (
+                        <p className="mt-0.5 font-mono text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                          应收码款 ¥{activeOrder.productSnapshot.qrPayAmount}
+                        </p>
+                      )}
                     <div className="mt-1 flex justify-end gap-1">
                       <Badge variant="outline">{activeOrder.deliveryType}</Badge>
                       <Badge
@@ -858,6 +908,23 @@ export default function AdminOrdersPage() {
               {/* Drawer Footer Actions */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.06] bg-[#faf9f6] px-6 py-4 dark:border-white/[0.08] dark:bg-white/[0.02]">
                 <div className="flex flex-wrap gap-2">
+                  {(activeOrder.status === "PENDING" ||
+                    ((activeOrder.payChannel === "alipay" || activeOrder.payChannel === "wxpay") &&
+                      activeOrder.status === "EXPIRED")) && (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        const payAmt =
+                          typeof activeOrder.productSnapshot?.qrPayAmount === "string"
+                            ? activeOrder.productSnapshot.qrPayAmount
+                            : Number(activeOrder.totalAmount).toFixed(2);
+                        void confirmPaid(activeOrder.id, activeOrder.orderNo, payAmt);
+                      }}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      确认已收款（自动发卡/进入代充）
+                    </Button>
+                  )}
                   {activeOrder.status === "COMPLETED" && (
                     <Button
                       size="sm"

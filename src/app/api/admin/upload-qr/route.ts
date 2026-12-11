@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import crypto from "crypto";
-import { mkdir, writeFile } from "fs/promises";
-import path from "path";
+import { prisma } from "@/lib/prisma";
 import { getClientIp, handleApiError } from "@/lib/request";
 import { requireRole } from "@/server/auth";
 import { writeAdminLog } from "@/server/admin-log";
@@ -14,10 +12,18 @@ const ALLOWED_EXT: Record<string, string> = {
   "image/webp": "webp",
 };
 
+const VALID_SLOTS = new Set(["remote", "alipay", "wxpay"]);
+
 export async function POST(req: NextRequest) {
   try {
     const admin = await requireRole("ADMIN");
     const form = await req.formData();
+    const rawSlot = form.get("slot");
+    const slot = typeof rawSlot === "string" && rawSlot.trim() ? rawSlot.trim() : "remote";
+    if (!VALID_SLOTS.has(slot)) {
+      return NextResponse.json({ error: "不支持的二维码类型槽位" }, { status: 400 });
+    }
+
     const file = form.get("file");
     if (!(file instanceof File)) {
       return NextResponse.json({ error: "请选择二维码图片文件" }, { status: 400 });
@@ -26,8 +32,8 @@ export async function POST(req: NextRequest) {
     if (!ext) {
       return NextResponse.json({ error: "仅支持 PNG / JPG / WEBP 图片" }, { status: 400 });
     }
-    if (file.size > 3 * 1024 * 1024) {
-      return NextResponse.json({ error: "图片不能超过 3MB" }, { status: 400 });
+    if (file.size > 2 * 1024 * 1024) {
+      return NextResponse.json({ error: "图片不能超过 2MB" }, { status: 400 });
     }
 
     const bytes = Buffer.from(await file.arrayBuffer());
@@ -39,21 +45,43 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const uploadDir = path.join(process.cwd(), "public", "uploads");
-    await mkdir(uploadDir, { recursive: true });
-    const filename = `remote-qr-${crypto.randomBytes(8).toString("hex")}.${detectedExt}`;
-    await writeFile(path.join(uploadDir, filename), bytes);
+    const assetKey = `qr_asset_${slot}`;
+    await prisma.setting.upsert({
+      where: { key: assetKey },
+      create: {
+        key: assetKey,
+        value: {
+          mime: file.type,
+          base64: bytes.toString("base64"),
+          updatedAt: new Date().toISOString(),
+        },
+      },
+      update: {
+        value: {
+          mime: file.type,
+          base64: bytes.toString("base64"),
+          updatedAt: new Date().toISOString(),
+        },
+      },
+    });
 
-    const qrCodeUrl = `/uploads/${filename}`;
-    await setSetting("remoteSetup", { qrCodeUrl });
+    const qrCodeUrl = `/api/assets/qr/${slot}?v=${Date.now()}`;
+    if (slot === "alipay") {
+      await setSetting("qrPay", { alipayQrUrl: qrCodeUrl });
+    } else if (slot === "wxpay") {
+      await setSetting("qrPay", { wxpayQrUrl: qrCodeUrl });
+    } else {
+      await setSetting("remoteSetup", { qrCodeUrl });
+    }
+
     await writeAdminLog({
       userId: admin.id,
-      action: "REMOTE_QR_UPLOAD",
-      target: qrCodeUrl,
+      action: "QR_UPLOAD",
+      target: `${slot}:${qrCodeUrl}`,
       ip: getClientIp(req),
     });
 
-    return NextResponse.json({ qrCodeUrl });
+    return NextResponse.json({ qrCodeUrl, slot });
   } catch (err) {
     return handleApiError(err);
   }

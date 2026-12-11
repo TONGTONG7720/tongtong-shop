@@ -12,7 +12,6 @@ export function ProductDetailWorkspace({
   deliveryLabel,
   skus,
   isLoggedIn,
-  yipayEnabled,
   alipayEnabled,
   wxpayEnabled,
   usdtTrc20Enabled,
@@ -38,7 +37,6 @@ export function ProductDetailWorkspace({
   deliveryLabel: string;
   skus: CheckoutSku[];
   isLoggedIn: boolean;
-  yipayEnabled: boolean;
   alipayEnabled: boolean;
   wxpayEnabled: boolean;
   usdtTrc20Enabled: boolean;
@@ -99,7 +97,6 @@ export function ProductDetailWorkspace({
           selectedSkuId={selectedSkuId}
           onSelectSku={setSelectedSkuId}
           isLoggedIn={isLoggedIn}
-          yipayEnabled={yipayEnabled}
           alipayEnabled={alipayEnabled}
           wxpayEnabled={wxpayEnabled}
           usdtTrc20Enabled={usdtTrc20Enabled}

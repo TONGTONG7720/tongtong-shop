@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { normalizeProductSlug } from "@/lib/utils";
 import { getCurrentUser } from "@/server/auth";
 import { getAvailableCryptoChannels } from "@/server/payments/crypto";
+import { getAvailableQrChannels } from "@/server/payments/qrpay";
 import { getSetting, isMockPayAvailable } from "@/server/settings";
 import { Link } from "@/i18n/navigation";
 import { computeEffectiveManualSkuStock, resolveSkuSource } from "@/lib/supplier-sources";
@@ -33,7 +34,7 @@ export default async function ProductDetailPage({
   })();
   const normalizedSlug = normalizeProductSlug(rawSlug);
 
-  const [product, user, yipay, mockPay, cryptoPay, pricing] = await Promise.all([
+  const [product, user, qrPay, mockPay, cryptoPay, pricing] = await Promise.all([
     prisma.product.findFirst({
       where: {
         OR: [{ slug: rawSlug }, { slug }, { slug: normalizedSlug }],
@@ -62,13 +63,14 @@ export default async function ProductDetailPage({
       },
     }),
     getCurrentUser(),
-    getSetting("yipay"),
+    getSetting("qrPay"),
     getSetting("mockPay"),
     getSetting("cryptoPay"),
     getSetting("pricing"),
   ]);
 
   const cryptoChannels = getAvailableCryptoChannels(cryptoPay);
+  const qrChannels = getAvailableQrChannels(qrPay);
 
   if (!product || product.status !== "ACTIVE") {
     notFound();
@@ -161,9 +163,8 @@ export default async function ProductDetailPage({
         deliveryLabel={td(product.deliveryType)}
         skus={skus}
         isLoggedIn={Boolean(user)}
-        yipayEnabled={yipay.enabled}
-        alipayEnabled={yipay.alipayEnabled}
-        wxpayEnabled={yipay.wxpayEnabled}
+        alipayEnabled={qrChannels.alipay}
+        wxpayEnabled={qrChannels.wxpay}
         usdtTrc20Enabled={cryptoChannels.usdtTrc20}
         usdtBep20Enabled={cryptoChannels.usdtBep20}
         usdtRate={cryptoPay.usdtRate}

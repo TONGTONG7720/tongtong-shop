@@ -119,7 +119,7 @@ export function OrderDetailClient({ initial }: { initial: OrderViewData }) {
       ? `/pay/mock/${order.orderNo}`
       : order.payChannel.startsWith("usdt_")
         ? `/pay/crypto/${order.orderNo}`
-        : `/api/pay/yipay/start/${order.orderNo}`;
+        : `/pay/qr/${order.orderNo}`;
 
   const stepIndex =
     order.status === "COMPLETED"

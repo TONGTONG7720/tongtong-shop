@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
@@ -6,12 +7,11 @@ import { redis } from "@/lib/redis";
 import { handleApiError } from "@/lib/request";
 import { normalizeProductSlug } from "@/lib/utils";
 import {
-  buildYipaySign,
-  buildYipaySubmitUrl,
-  queryYipayOrder,
-  testYipayConnection,
-  verifyYipaySign,
-} from "@/server/payments/yipay";
+  getAvailableQrChannels,
+  parseQrNotificationPayload,
+  testQrPayConfig,
+  verifyQrWebhookAuth,
+} from "@/server/payments/qrpay";
 import {
   BSC_USDT_CONTRACT,
   ERC20_TRANSFER_TOPIC,
@@ -34,40 +34,92 @@ import {
   isMaliciousScannerUa,
 } from "@/server/security";
 
-describe("Yipay V1 MD5 signature", () => {
-  const key = "test_secret_key_123";
+describe("Self-hosted QR pay notification parsing & webhook auth", () => {
+  it("parses Alipay and WeChat incoming notifications and rejects outgoing expenses", () => {
+    const ali = parseQrNotificationPayload({
+      title: "支付宝消息",
+      content: "你已成功收款136.49元",
+    });
+    expect(ali).toMatchObject({
+      channel: "alipay",
+      amountCents: 13649,
+      amountStr: "136.49",
+    });
 
-  it("produces deterministic MD5 sign for known vector and verifies it", () => {
-    const params = {
-      pid: "1001",
-      type: "alipay",
-      out_trade_no: "20261126000001",
-      notify_url: "https://example.com/api/pay/yipay/notify",
-      return_url: "https://example.com/orders/20261126000001",
-      name: "ChatGPT Plus",
-      money: "138.00",
-      empty_field: "",
-      sign_type: "MD5",
-    };
+    const wx = parseQrNotificationPayload({
+      packageName: "com.tencent.mm",
+      title: "微信收款助手",
+      content: "[2条]微信支付收款15.75元",
+    });
+    expect(wx).toMatchObject({
+      channel: "wxpay",
+      amountCents: 1575,
+      amountStr: "15.75",
+    });
 
-    const sign = buildYipaySign(params, key);
-    // Known sorted string:
-    // money=138.00&name=ChatGPT Plus&notify_url=https://example.com/api/pay/yipay/notify&out_trade_no=20261126000001&pid=1001&return_url=https://example.com/orders/20261126000001&type=alipay + key
-    expect(sign).toMatch(/^[a-f0-9]{32}$/);
-    expect(verifyYipaySign({ ...params, sign }, key)).toBe(true);
+    const expense = parseQrNotificationPayload({
+      title: "支付宝交易提醒",
+      content: "你已向某商户付款88.00元",
+    });
+    expect(expense.amountCents).toBeNull();
+    expect(expense.rejectedReason).toBe("NON_INCOME_NOTIFICATION");
   });
 
-  it("fails verification when any parameter is tampered", () => {
-    const params = {
-      pid: "1001",
-      type: "alipay",
-      out_trade_no: "20261126000001",
-      money: "138.00",
-      trade_status: "TRADE_SUCCESS",
-    };
-    const sign = buildYipaySign(params, key);
-    expect(verifyYipaySign({ ...params, money: "0.01", sign }, key)).toBe(false);
-    expect(verifyYipaySign({ ...params, sign: "0".repeat(32) }, key)).toBe(false);
+  it("verifies timing-safe webhook secret and V免签 MD5 signatures", () => {
+    const secret = "qr_secret_1234567890";
+    expect(
+      verifyQrWebhookAuth({ secret, headerSecret: secret })
+    ).toBe(true);
+    expect(
+      verifyQrWebhookAuth({ secret, headerSecret: "wrong_secret_123456" })
+    ).toBe(false);
+
+    const signStr = `2026121100011136.49${secret}`;
+    const md5Sign = crypto.createHash("md5").update(signStr).digest("hex");
+    expect(
+      verifyQrWebhookAuth({
+        secret,
+        sign: md5Sign,
+        signCandidates: [signStr],
+      })
+    ).toBe(true);
+  });
+
+  it("validates qrPay channel availability and configuration", () => {
+    const channels = getAvailableQrChannels({
+      enabled: true,
+      alipayEnabled: true,
+      alipayQrUrl: "/api/assets/qr/alipay?v=1",
+      alipayAccountName: "",
+      wxpayEnabled: false,
+      wxpayQrUrl: "/api/assets/qr/wxpay?v=1",
+      wxpayAccountName: "",
+      offsetMode: "sub",
+      maxOffsetCents: 20,
+      webhookEnabled: false,
+      webhookSecret: "",
+      noticeText: "",
+    });
+    expect(channels).toEqual({ alipay: true, wxpay: false });
+
+    const missingQr = testQrPayConfig({
+      enabled: true,
+      alipayEnabled: true,
+      alipayQrUrl: "",
+      wxpayEnabled: false,
+    });
+    expect(missingQr.ok).toBe(false);
+
+    const ok = testQrPayConfig({
+      enabled: true,
+      alipayEnabled: true,
+      alipayQrUrl: "/api/assets/qr/alipay",
+      wxpayEnabled: true,
+      wxpayQrUrl: "/api/assets/qr/wxpay",
+      webhookEnabled: true,
+      webhookSecret: "abc123def456",
+    });
+    expect(ok.ok).toBe(true);
   });
 });
 
@@ -167,88 +219,6 @@ describe("RBAC role guard", () => {
     expect(() => assertHasRole({ role: "USER", status: "ACTIVE" }, "STAFF")).toThrow(AuthError);
     expect(() => assertHasRole({ role: "ADMIN", status: "BANNED" }, "STAFF")).toThrow(AuthError);
     expect(() => assertHasRole({ role: "ADMIN", status: "ACTIVE" }, "ADMIN")).not.toThrow();
-  });
-});
-
-describe("Yipay V1 URL, connection test & order query", () => {
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  const cfg = {
-    enabled: true,
-    gatewayUrl: "https://pay.mars-coder.cn/",
-    pid: "1001",
-    key: "abcd1234abcd1234abcd1234abcd1234",
-    alipayEnabled: true,
-    wxpayEnabled: true,
-  };
-
-  it("points buildYipaySubmitUrl return_url to /api/pay/yipay/return", () => {
-    const res = buildYipaySubmitUrl({
-      orderNo: "202611270001",
-      name: "ChatGPT Plus",
-      money: "1.00",
-      type: "alipay",
-      appUrl: "http://localhost:3000/",
-      config: cfg,
-    });
-    expect(res.actionUrl).toBe("https://pay.mars-coder.cn/submit.php");
-    expect(res.fields.return_url).toBe("http://localhost:3000/api/pay/yipay/return");
-    expect(res.fields.notify_url).toBe("http://localhost:3000/api/pay/yipay/notify");
-    expect(verifyYipaySign(res.fields, cfg.key)).toBe(true);
-  });
-
-  it("detects V2 RSA keys and verifies valid merchant query response", async () => {
-    const rsaCheck = await testYipayConnection({
-      gatewayUrl: "https://pay.mars-coder.cn",
-      pid: "1001",
-      key: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA...",
-    });
-    expect(rsaCheck.ok).toBe(false);
-    expect(rsaCheck.message).toContain("RSA");
-
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(JSON.stringify({ code: 1, active: 1, money: "12.50" }), { status: 200 })
-    );
-    const okRes = await testYipayConnection(cfg);
-    expect(okRes.ok).toBe(true);
-    expect(okRes.message).toContain("¥12.50");
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://pay.mars-coder.cn/api.php?act=query&pid=1001&key=abcd1234abcd1234abcd1234abcd1234",
-      expect.any(Object)
-    );
-  });
-
-  it("queries paid vs unpaid order status via api.php?act=order", async () => {
-    vi.spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ code: 1, status: 0, msg: "unpaid" }), { status: 200 })
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            code: 1,
-            status: 1,
-            trade_no: "YP20261127999",
-            out_trade_no: "202611270001",
-            money: "1.00",
-            type: "wxpay",
-          }),
-          { status: 200 }
-        )
-      );
-
-    const unpaid = await queryYipayOrder(cfg, "202611270001");
-    expect(unpaid).toEqual({ paid: false });
-
-    const paid = await queryYipayOrder(cfg, "202611270001");
-    expect(paid).toMatchObject({
-      paid: true,
-      tradeNo: "YP20261127999",
-      money: "1.00",
-      type: "wxpay",
-    });
   });
 });
 
@@ -578,8 +548,8 @@ describe("Platform Security & Anti-Abuse Hardening", () => {
     expect(
       isCrossSiteCsrfRequest({
         method: "POST",
-        pathname: "/api/pay/yipay/notify",
-        origin: "https://pay.gateway.example",
+        pathname: "/api/pay/qr/webhook",
+        origin: "https://phone-forwarder.example",
         secFetchSite: "cross-site",
         host: "tongtongshop.online",
         forwardedHost: null,

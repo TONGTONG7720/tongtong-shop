@@ -12,6 +12,7 @@ import {
   releaseCryptoAmountLock,
   verifyCryptoOrderPayment,
 } from "@/server/payments/crypto";
+import { releaseQrAmountLock } from "@/server/payments/qrpay";
 import { getSetting } from "@/server/settings";
 import { syncPricesFromAiprice } from "@/server/price-sync";
 import { syncUpstreamStock } from "@/server/stock-monitor";
@@ -57,6 +58,8 @@ export async function expirePendingOrders(now = new Date()): Promise<number> {
       expiredCount++;
       if (item.payChannel.startsWith("usdt_")) {
         await releaseCryptoAmountLock(item.productSnapshot as Record<string, unknown>);
+      } else if (item.payChannel === "alipay" || item.payChannel === "wxpay") {
+        await releaseQrAmountLock(item.productSnapshot as Record<string, unknown>);
       }
     }
   }

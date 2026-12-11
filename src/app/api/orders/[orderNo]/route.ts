@@ -13,7 +13,6 @@ import {
   releaseCryptoAmountLock,
   verifyCryptoOrderPayment,
 } from "@/server/payments/crypto";
-import { queryYipayOrder } from "@/server/payments/yipay";
 import { checkRateLimit } from "@/server/ratelimit";
 import { getSetting } from "@/server/settings";
 
@@ -90,32 +89,6 @@ export async function GET(
               console.error("[Crypto Poll markPaid]", err);
             });
             await releaseCryptoAmountLock(order.productSnapshot as Record<string, unknown>);
-            order = (await findOrderWithSeats(orderNo)) ?? order;
-          }
-        }
-      }
-    } else if (order.status === "PENDING" && order.payChannel !== "mock") {
-      const yipay = await getSetting("yipay");
-      if (yipay.enabled && yipay.gatewayUrl && yipay.pid && yipay.key) {
-        const forceSync = req.nextUrl.searchParams.get("sync") === "1";
-        const ttl = forceSync ? 2 : 3;
-        const allowPoll = await acquirePollLock(
-          `ai_shop:yipay_poll:${order.orderNo}`,
-          `poll_sync:yipay:${order.orderNo}`,
-          ttl
-        );
-        if (allowPoll) {
-          const remote = await queryYipayOrder(yipay, order.orderNo);
-          if (remote.paid) {
-            await markPaid({
-              orderNo: order.orderNo,
-              tradeNo: remote.tradeNo,
-              channel: remote.type,
-              amount: remote.money,
-              raw: remote.raw,
-            }).catch((err) => {
-              console.error("[Yipay Poll markPaid]", err);
-            });
             order = (await findOrderWithSeats(orderNo)) ?? order;
           }
         }

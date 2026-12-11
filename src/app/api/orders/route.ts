@@ -10,6 +10,7 @@ import {
 } from "@/server/auth";
 import { createOrder } from "@/server/orders";
 import { getAvailableCryptoChannels } from "@/server/payments/crypto";
+import { getAvailableQrChannels } from "@/server/payments/qrpay";
 import { checkRateLimit, verifyTurnstile } from "@/server/ratelimit";
 import { getSetting, isMockPayAvailable } from "@/server/settings";
 
@@ -44,7 +45,8 @@ export async function POST(req: NextRequest) {
     }
 
     const mockPay = await getSetting("mockPay");
-    const yipay = await getSetting("yipay");
+    const qrPay = await getSetting("qrPay");
+    const qrChannels = getAvailableQrChannels(qrPay);
     const cryptoPay = await getSetting("cryptoPay");
     const cryptoChannels = getAvailableCryptoChannels(cryptoPay);
 
@@ -61,14 +63,14 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "USDT-BEP20 通道尚未配置或未开启" }, { status: 400 });
       }
     } else {
-      if (!yipay.enabled) {
-        return NextResponse.json({ error: "易支付通道尚未配置或未开启" }, { status: 400 });
+      if (!qrPay.enabled) {
+        return NextResponse.json({ error: "自有收款码通道尚未开启" }, { status: 400 });
       }
-      if (body.payChannel === "alipay" && !yipay.alipayEnabled) {
-        return NextResponse.json({ error: "支付宝通道未开启" }, { status: 400 });
+      if (body.payChannel === "alipay" && !qrChannels.alipay) {
+        return NextResponse.json({ error: "支付宝经营码尚未上传或未开启" }, { status: 400 });
       }
-      if (body.payChannel === "wxpay" && !yipay.wxpayEnabled) {
-        return NextResponse.json({ error: "微信支付通道未开启" }, { status: 400 });
+      if (body.payChannel === "wxpay" && !qrChannels.wxpay) {
+        return NextResponse.json({ error: "微信经营码尚未上传或未开启" }, { status: 400 });
       }
     }
 
@@ -105,7 +107,7 @@ export async function POST(req: NextRequest) {
         ? `/pay/mock/${order.orderNo}`
         : body.payChannel.startsWith("usdt_")
           ? `/pay/crypto/${order.orderNo}`
-          : `/api/pay/yipay/start/${order.orderNo}`;
+          : `/pay/qr/${order.orderNo}`;
 
     return NextResponse.json({
       orderNo: order.orderNo,

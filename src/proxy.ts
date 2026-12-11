@@ -111,7 +111,7 @@ export function proxy(request: NextRequest) {
 
     if (
       process.env.DISABLE_RATE_LIMIT !== "1" &&
-      pathname !== "/api/pay/yipay/notify"
+      pathname !== "/api/pay/qr/webhook"
     ) {
       const ip = getProxyIp(request);
       const isMutation =

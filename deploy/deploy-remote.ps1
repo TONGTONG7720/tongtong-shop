@@ -19,7 +19,7 @@ try {
   Write-Host "================================================================" -ForegroundColor Green
 
   if ($SyncLocalSettings) {
-    Write-Host "[1/4] 正在读取本机已配置的易支付 / USDT / QQ邮箱配置（强制关闭生产模拟支付）..." -ForegroundColor Cyan
+    Write-Host "[1/4] 正在读取本机已配置的自有经营码 / USDT / SMTP配置（强制关闭生产模拟支付）..." -ForegroundColor Cyan
     $ExportTs = @'
 import "dotenv/config";
 import fs from "node:fs";

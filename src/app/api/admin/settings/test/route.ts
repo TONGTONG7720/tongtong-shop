@@ -5,12 +5,12 @@ import { requireRole } from "@/server/auth";
 import { testNewApiConnection } from "@/server/newapi";
 import { notifyTelegram, notifyWecom, sendMail } from "@/server/notify";
 import { testCryptoPayConnection } from "@/server/payments/crypto";
-import { testYipayConnection } from "@/server/payments/yipay";
+import { testQrPayConfig } from "@/server/payments/qrpay";
 import { assertSafeExternalUrl } from "@/server/security";
 import { getSetting } from "@/server/settings";
 
 const schema = z.object({
-  type: z.enum(["smtp", "newapi", "telegram", "wecom", "yipay", "cryptoPay"]),
+  type: z.enum(["smtp", "newapi", "telegram", "wecom", "qrPay", "cryptoPay"]),
   toEmail: z.string().email().optional(),
   draft: z.record(z.string(), z.unknown()).optional(),
 });
@@ -47,21 +47,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (body.type === "yipay") {
-      const saved = await getSetting("yipay");
+    if (body.type === "qrPay") {
+      const saved = await getSetting("qrPay");
       const merged = {
         ...saved,
-        gatewayUrl:
-          typeof body.draft?.gatewayUrl === "string"
-            ? body.draft.gatewayUrl
-            : saved.gatewayUrl,
-        pid: typeof body.draft?.pid === "string" ? body.draft.pid : saved.pid,
-        key: typeof body.draft?.key === "string" ? body.draft.key : saved.key,
+        ...(body.draft ?? {}),
       };
-      if (merged.gatewayUrl?.trim()) {
-        assertSafeExternalUrl(merged.gatewayUrl);
-      }
-      const res = await testYipayConnection(merged);
+      const res = testQrPayConfig(merged);
       return NextResponse.json(res, { status: res.ok ? 200 : 400 });
     }
 

@@ -14,13 +14,19 @@ export interface SiteSettings {
   footerDisclaimerEn: string;
 }
 
-export interface YipaySettings {
+export interface QrPaySettings {
   enabled: boolean;
-  gatewayUrl: string;
-  pid: string;
-  key: string;
   alipayEnabled: boolean;
+  alipayQrUrl: string;
+  alipayAccountName: string;
   wxpayEnabled: boolean;
+  wxpayQrUrl: string;
+  wxpayAccountName: string;
+  offsetMode: "sub" | "add";
+  maxOffsetCents: number;
+  webhookEnabled: boolean;
+  webhookSecret: string;
+  noticeText: string;
 }
 
 export interface MockPaySettings {
@@ -94,7 +100,7 @@ export interface RemoteSetupSettings {
 export interface AllSettings {
   site: SiteSettings;
   pricing: PricingSettings;
-  yipay: YipaySettings;
+  qrPay: QrPaySettings;
   mockPay: MockPaySettings;
   cryptoPay: CryptoPaySettings;
   smtp: SmtpSettings;
@@ -130,13 +136,20 @@ export const DEFAULT_SETTINGS: AllSettings = {
     lastStockCheckAt: "",
     lastStockSummary: "尚未执行库存巡检",
   },
-  yipay: {
-    enabled: false,
-    gatewayUrl: "",
-    pid: "",
-    key: "",
+  qrPay: {
+    enabled: true,
     alipayEnabled: true,
+    alipayQrUrl: "",
+    alipayAccountName: "",
     wxpayEnabled: true,
+    wxpayQrUrl: "",
+    wxpayAccountName: "",
+    offsetMode: "sub",
+    maxOffsetCents: 20,
+    webhookEnabled: false,
+    webhookSecret: "",
+    noticeText:
+      "请使用对应 App 扫一扫支付，务必精确支付页面显示的实付金额，切勿填写任何备注信息。",
   },
   mockPay: {
     enabled: true,

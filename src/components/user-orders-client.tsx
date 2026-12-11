@@ -202,7 +202,7 @@ export function UserOrdersClient({ orders }: { orders: UserOrderItem[] }) {
                 ? `/pay/mock/${o.orderNo}`
                 : o.payChannel.startsWith("usdt_")
                   ? `/pay/crypto/${o.orderNo}`
-                  : `/api/pay/yipay/start/${o.orderNo}`;
+                  : `/pay/qr/${o.orderNo}`;
 
             return (
               <Card key={o.id} className="p-5 space-y-4">

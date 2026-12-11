@@ -14,6 +14,11 @@ import {
   getAvailableCryptoChannels,
   releaseCryptoAmountLock,
 } from "@/server/payments/crypto";
+import {
+  allocateUniqueQrAmount,
+  getAvailableQrChannels,
+  releaseQrAmountLock,
+} from "@/server/payments/qrpay";
 import { fulfillViaSmartUpstream } from "@/server/upstream";
 
 export type PayChannel = "alipay" | "wxpay" | "usdt_trc20" | "usdt_bep20" | "mock";
@@ -145,6 +150,13 @@ export async function createOrder(params: {
     cryptoRate: number;
   } | null = null;
 
+  let qrDetails: {
+    qrPayChannel: "alipay" | "wxpay";
+    qrPayAmount: string;
+    qrPayAmountCents: number;
+    qrPayOffsetCents: number;
+  } | null = null;
+
   if (params.payChannel === "usdt_trc20" || params.payChannel === "usdt_bep20") {
     const cryptoCfg = await getSetting("cryptoPay");
     const avail = getAvailableCryptoChannels(cryptoCfg);
@@ -161,6 +173,22 @@ export async function createOrder(params: {
       address: addr,
       totalCny: pricing.totalAmount,
       usdtRate: cryptoCfg.usdtRate,
+      ttlSeconds: affSettings.orderTimeoutMinutes * 60,
+    });
+  } else if (params.payChannel === "alipay" || params.payChannel === "wxpay") {
+    const qrCfg = await getSetting("qrPay");
+    const qrAvail = getAvailableQrChannels(qrCfg);
+    if (params.payChannel === "alipay" && !qrAvail.alipay) {
+      throw new OrderError("支付宝经营码尚未上传或未开启", "QRPAY_UNAVAILABLE", 400);
+    }
+    if (params.payChannel === "wxpay" && !qrAvail.wxpay) {
+      throw new OrderError("微信经营码尚未上传或未开启", "QRPAY_UNAVAILABLE", 400);
+    }
+    qrDetails = await allocateUniqueQrAmount({
+      channel: params.payChannel,
+      totalCny: pricing.totalAmount,
+      offsetMode: qrCfg.offsetMode,
+      maxOffsetCents: qrCfg.maxOffsetCents,
       ttlSeconds: affSettings.orderTimeoutMinutes * 60,
     });
   }
@@ -188,6 +216,7 @@ export async function createOrder(params: {
           durationDays: sku.durationDays,
           newapiQuota: sku.newapiQuota,
           ...(cryptoDetails ?? {}),
+          ...(qrDetails ?? {}),
         },
         deliveryType: sku.product.deliveryType,
         quantity: params.quantity,
@@ -296,6 +325,9 @@ export async function createOrder(params: {
   } catch (err) {
     if (cryptoDetails) {
       await releaseCryptoAmountLock(cryptoDetails as unknown as Record<string, unknown>);
+    }
+    if (qrDetails) {
+      await releaseQrAmountLock(qrDetails as unknown as Record<string, unknown>);
     }
     throw err;
   }

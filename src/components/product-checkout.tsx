@@ -40,7 +40,6 @@ export function ProductCheckout({
   selectedSkuId: controlledSkuId,
   onSelectSku,
   isLoggedIn,
-  yipayEnabled,
   alipayEnabled,
   wxpayEnabled,
   usdtTrc20Enabled = false,
@@ -61,7 +60,6 @@ export function ProductCheckout({
   selectedSkuId?: string;
   onSelectSku?: (skuId: string) => void;
   isLoggedIn: boolean;
-  yipayEnabled: boolean;
   alipayEnabled: boolean;
   wxpayEnabled: boolean;
   usdtTrc20Enabled?: boolean;
@@ -111,9 +109,9 @@ export function ProductCheckout({
 
   type ChannelChoice = "alipay" | "wxpay" | "usdt_trc20" | "usdt_bep20" | "mock";
   const defaultChannel: ChannelChoice =
-    yipayEnabled && alipayEnabled
+    alipayEnabled
       ? "alipay"
-      : yipayEnabled && wxpayEnabled
+      : wxpayEnabled
         ? "wxpay"
         : usdtTrc20Enabled
           ? "usdt_trc20"
@@ -195,7 +193,7 @@ export function ProductCheckout({
         setError(data.error || "下单失败");
         return;
       }
-      if (data.payChannel === "mock" || String(data.payChannel).startsWith("usdt_")) {
+      if (data.payUrl) {
         window.location.href = data.payUrl;
       } else {
         router.push(`/orders/${data.orderNo}`);
@@ -541,7 +539,7 @@ export function ProductCheckout({
             {t("payMethod")}
           </label>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:gap-2.5">
-            {yipayEnabled && alipayEnabled && (
+            {alipayEnabled && (
               <button
                 type="button"
                 onClick={() => setPayChannel("alipay")}
@@ -555,7 +553,7 @@ export function ProductCheckout({
                 {t("alipay")}
               </button>
             )}
-            {yipayEnabled && wxpayEnabled && (
+            {wxpayEnabled && (
               <button
                 type="button"
                 onClick={() => setPayChannel("wxpay")}

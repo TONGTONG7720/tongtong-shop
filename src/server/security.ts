@@ -152,11 +152,8 @@ export function isCrossSiteCsrfRequest(params: {
     return false;
   }
 
-  // 第三方支付平台回调（易支付服务器通知 / 同步跳转）允许跨站提交
-  if (
-    params.pathname === "/api/pay/yipay/notify" ||
-    params.pathname === "/api/pay/yipay/return"
-  ) {
+  // 第三方通知转发 Webhook（支付宝/微信经营码收款通知）允许跨站提交
+  if (params.pathname === "/api/pay/qr/webhook") {
     return false;
   }
 
