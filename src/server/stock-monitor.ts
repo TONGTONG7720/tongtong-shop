@@ -465,6 +465,22 @@ async function probeDirectUrl(rawUrl: string): Promise<DirectProbeBundle | null>
   const acg = parseAcgItemProbe(html);
   if (acg) return { defaultProbe: acg };
 
+  // 4a-2. Next.js Flight / SSR JSON explicit numeric stock (e.g. `"stock_available":22474`)
+  // Evaluated before generic Schema.org markers because some stores emit stale OutOfStock JSON-LD.
+  const stockAvailMatch = html.match(/\\?"stock_available\\?"\s*:\s*(\d+)/);
+  if (stockAvailMatch) {
+    const qty = Number(stockAvailMatch[1]);
+    if (Number.isFinite(qty)) {
+      return {
+        defaultProbe: {
+          stockStatus: qty > 0 ? "in_stock" : "out_of_stock",
+          stockCount: qty,
+          stockSource: "direct",
+        },
+      };
+    }
+  }
+
   // 4b. Schema.org availability
   const hasSchemaOut = /schema\.org\/OutOfStock/i.test(html);
   const hasSchemaIn = /schema\.org\/InStock/i.test(html);
@@ -483,21 +499,6 @@ async function probeDirectUrl(rawUrl: string): Promise<DirectProbeBundle | null>
   const stockCountMatch = plain.match(/库存[：:\s(（]*(\d+)[)）\s]*/);
   if (stockCountMatch) {
     const qty = Number(stockCountMatch[1]);
-    if (Number.isFinite(qty)) {
-      return {
-        defaultProbe: {
-          stockStatus: qty > 0 ? "in_stock" : "out_of_stock",
-          stockCount: qty,
-          stockSource: "direct",
-        },
-      };
-    }
-  }
-
-  // 4d-0. Next.js Flight / SSR JSON explicit numeric stock (e.g. `"stock_available":22474`)
-  const stockAvailMatch = html.match(/\\?"stock_available\\?"\s*:\s*(\d+)/);
-  if (stockAvailMatch) {
-    const qty = Number(stockAvailMatch[1]);
     if (Number.isFinite(qty)) {
       return {
         defaultProbe: {
@@ -589,103 +590,11 @@ async function buildAipriceStockIndex(opts: {
       .catch(() => {});
   }
 
-  const pagesToFetch = new Set<string>(["https://aiprice.club/"]);
-  for (const cu of opts.compareUrls) {
-    const p = normalizeComparePath(cu);
-    if (p) pagesToFetch.add(`https://aiprice.club${p}`);
-  }
+  const fetchedShopPaths = new Set<string>();
 
-  const shopPathByName = new Map<string, string>();
-  const rowMatchedShopPaths = new Set<string>();
-
-  await mapWithConcurrency(Array.from(pagesToFetch), 2, 350, async (pageUrl) => {
-    if (abortedBy429) return;
-    const res = await fetchTextSafe(pageUrl, undefined, 9000);
-    if (!res) return;
-    if (res.status === 429) {
-      trigger429Cooldown();
-      return;
-    }
-    if (!res.ok) return;
-
-    if (pageUrl === "https://aiprice.club/") {
-      for (const m of res.text.matchAll(/<tr\b[^>]*data-px-row[^>]*>([\s\S]*?)<\/tr>/gi)) {
-        const row = m[1];
-        const hrefRaw = row.match(/<a\b[^>]*class="px-best"[^>]*href="([^"]+)"/i)?.[1];
-        const href = hrefRaw ? sanitizeHttpUrl(decodeHtml(hrefRaw)) : undefined;
-        const ok = /class="[^"]*px-badge\s+px-ok[^"]*"/i.test(row);
-        const no = /class="[^"]*px-badge\s+px-no[^"]*"/i.test(row);
-        if (href && (ok || no)) {
-          const prev = stockByUrl.get(href);
-          stockByUrl.set(href, {
-            stockStatus: prev?.stockStatus === "in_stock" || ok ? "in_stock" : "out_of_stock",
-            stockCount: prev?.stockStatus === "in_stock" || ok ? null : 0,
-          });
-        }
-      }
-      return;
-    }
-
-    let currentShopPath: string | undefined;
-    for (const m of res.text.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
-      const row = m[1];
-      const shopMatch =
-        row.match(/<a\b[^>]*class="cx-shop-name"[^>]*href="(\/market\/shop\/[^"#?]+)"[^>]*>([\s\S]*?)<\/a>/i) ??
-        row.match(/<a\b[^>]*href="(\/market\/shop\/[^"#?]+)"[^>]*class="cx-shop-name"[^>]*>([\s\S]*?)<\/a>/i);
-      if (shopMatch) {
-        currentShopPath = shopMatch[1];
-        const cleanName = stripTags(shopMatch[2]);
-        if (cleanName) shopPathByName.set(cleanName, currentShopPath);
-      }
-
-      const hrefRaw =
-        row.match(/<a\b[^>]*class="cx-buy[^"]*"[^>]*href="([^"]+)"/i)?.[1] ??
-        row.match(/<a\b[^>]*href="([^"]+)"[^>]*class="cx-buy[^"]*"/i)?.[1];
-      const href = hrefRaw ? sanitizeHttpUrl(decodeHtml(hrefRaw)) : undefined;
-
-      if (href && opts.unresolvedUrls.has(href) && currentShopPath) {
-        rowMatchedShopPaths.add(currentShopPath);
-      }
-
-      const ok = /class="[^"]*cx-status\s+cx-ok[^"]*"/i.test(row);
-      const no = /class="[^"]*cx-status\s+cx-no[^"]*"/i.test(row);
-      if (href && (ok || no)) {
-        const prev = stockByUrl.get(href);
-        const resolvedInStock = prev?.stockStatus === "in_stock" || ok;
-        stockByUrl.set(href, {
-          stockStatus: resolvedInStock ? "in_stock" : "out_of_stock",
-          stockCount: resolvedInStock ? null : 0,
-          shopPath: currentShopPath ?? prev?.shopPath,
-        });
-      }
-    }
-  });
-
-  if (abortedBy429) return stockByUrl;
-
-  const shopsToFetch = new Set<string>();
-  for (const url of opts.unresolvedUrls) {
-    if (stockByUrl.has(url)) continue;
-    const mapped = URL_TO_AIPRICE_SHOP_PATH[url];
-    if (mapped) {
-      shopsToFetch.add(mapped);
-      continue;
-    }
-    const shopName = opts.urlToShopName.get(url);
-    if (shopName) {
-      for (const [apName, apPath] of shopPathByName.entries()) {
-        if (apName === shopName || apName.includes(shopName) || shopName.includes(apName)) {
-          shopsToFetch.add(apPath);
-        }
-      }
-    }
-  }
-  for (const sp of rowMatchedShopPaths) {
-    shopsToFetch.add(sp);
-  }
-
-  await mapWithConcurrency(Array.from(shopsToFetch), 2, 350, async (shopPath) => {
-    if (abortedBy429) return;
+  async function fetchShopPage(shopPath: string) {
+    if (abortedBy429 || fetchedShopPaths.has(shopPath)) return;
+    fetchedShopPaths.add(shopPath);
     const res = await fetchTextSafe(`https://aiprice.club${shopPath}`, undefined, 9000);
     if (!res) return;
     if (res.status === 429) {
@@ -732,7 +641,120 @@ async function buildAipriceStockIndex(opts: {
         }
       }
     }
-  });
+  }
+
+  // 1. Fetch explicitly mapped shops first so resolved wzyp.cn URLs avoid redundant category scrapes.
+  const mappedShopsToFetch = new Set<string>();
+  for (const url of opts.unresolvedUrls) {
+    if (stockByUrl.has(url)) continue;
+    const mapped = URL_TO_AIPRICE_SHOP_PATH[url];
+    if (mapped) mappedShopsToFetch.add(mapped);
+  }
+
+  if (mappedShopsToFetch.size > 0) {
+    await mapWithConcurrency(Array.from(mappedShopsToFetch), 1, 650, fetchShopPage);
+  }
+
+  if (abortedBy429) return stockByUrl;
+
+  const hasRemainingUnresolved = Array.from(opts.unresolvedUrls).some(
+    (url) => !stockByUrl.has(url)
+  );
+  if (hasRemainingUnresolved) {
+    const pagesToFetch = new Set<string>(["https://aiprice.club/"]);
+    for (const cu of opts.compareUrls) {
+      const p = normalizeComparePath(cu);
+      if (p) pagesToFetch.add(`https://aiprice.club${p}`);
+    }
+
+    const shopPathByName = new Map<string, string>();
+    const rowMatchedShopPaths = new Set<string>();
+
+    await mapWithConcurrency(Array.from(pagesToFetch), 1, 650, async (pageUrl) => {
+      if (abortedBy429) return;
+      const res = await fetchTextSafe(pageUrl, undefined, 9000);
+      if (!res) return;
+      if (res.status === 429) {
+        trigger429Cooldown();
+        return;
+      }
+      if (!res.ok) return;
+
+      if (pageUrl === "https://aiprice.club/") {
+        for (const m of res.text.matchAll(/<tr\b[^>]*data-px-row[^>]*>([\s\S]*?)<\/tr>/gi)) {
+          const row = m[1];
+          const hrefRaw = row.match(/<a\b[^>]*class="px-best"[^>]*href="([^"]+)"/i)?.[1];
+          const href = hrefRaw ? sanitizeHttpUrl(decodeHtml(hrefRaw)) : undefined;
+          const ok = /class="[^"]*px-badge\s+px-ok[^"]*"/i.test(row);
+          const no = /class="[^"]*px-badge\s+px-no[^"]*"/i.test(row);
+          if (href && (ok || no)) {
+            const prev = stockByUrl.get(href);
+            stockByUrl.set(href, {
+              stockStatus: prev?.stockStatus === "in_stock" || ok ? "in_stock" : "out_of_stock",
+              stockCount: prev?.stockStatus === "in_stock" || ok ? null : 0,
+            });
+          }
+        }
+        return;
+      }
+
+      let currentShopPath: string | undefined;
+      for (const m of res.text.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)) {
+        const row = m[1];
+        const shopMatch =
+          row.match(/<a\b[^>]*class="cx-shop-name"[^>]*href="(\/market\/shop\/[^"#?]+)"[^>]*>([\s\S]*?)<\/a>/i) ??
+          row.match(/<a\b[^>]*href="(\/market\/shop\/[^"#?]+)"[^>]*class="cx-shop-name"[^>]*>([\s\S]*?)<\/a>/i);
+        if (shopMatch) {
+          currentShopPath = shopMatch[1];
+          const cleanName = stripTags(shopMatch[2]);
+          if (cleanName) shopPathByName.set(cleanName, currentShopPath);
+        }
+
+        const hrefRaw =
+          row.match(/<a\b[^>]*class="cx-buy[^"]*"[^>]*href="([^"]+)"/i)?.[1] ??
+          row.match(/<a\b[^>]*href="([^"]+)"[^>]*class="cx-buy[^"]*"/i)?.[1];
+        const href = hrefRaw ? sanitizeHttpUrl(decodeHtml(hrefRaw)) : undefined;
+
+        if (href && opts.unresolvedUrls.has(href) && currentShopPath) {
+          rowMatchedShopPaths.add(currentShopPath);
+        }
+
+        const ok = /class="[^"]*cx-status\s+cx-ok[^"]*"/i.test(row);
+        const no = /class="[^"]*cx-status\s+cx-no[^"]*"/i.test(row);
+        if (href && (ok || no)) {
+          const prev = stockByUrl.get(href);
+          const resolvedInStock = prev?.stockStatus === "in_stock" || ok;
+          stockByUrl.set(href, {
+            stockStatus: resolvedInStock ? "in_stock" : "out_of_stock",
+            stockCount: resolvedInStock ? null : 0,
+            shopPath: currentShopPath ?? prev?.shopPath,
+          });
+        }
+      }
+    });
+
+    if (abortedBy429) return stockByUrl;
+
+    const extraShopsToFetch = new Set<string>();
+    for (const url of opts.unresolvedUrls) {
+      if (stockByUrl.has(url)) continue;
+      const shopName = opts.urlToShopName.get(url);
+      if (shopName) {
+        for (const [apName, apPath] of shopPathByName.entries()) {
+          if (apName === shopName || apName.includes(shopName) || shopName.includes(apName)) {
+            if (!fetchedShopPaths.has(apPath)) extraShopsToFetch.add(apPath);
+          }
+        }
+      }
+    }
+    for (const sp of rowMatchedShopPaths) {
+      if (!fetchedShopPaths.has(sp)) extraShopsToFetch.add(sp);
+    }
+
+    if (extraShopsToFetch.size > 0) {
+      await mapWithConcurrency(Array.from(extraShopsToFetch), 1, 650, fetchShopPage);
+    }
+  }
 
   if (opts.fullScan && !abortedBy429 && stockByUrl.size > 0) {
     try {
