@@ -77,6 +77,60 @@ const URL_TO_AIPRICE_SHOP_PATH: Record<string, string> = {
   "https://wzyp.cn/item/tidjyw": "/market/shop/ldxp-fdgawkls",
   "https://wzyp.cn/item/bryyhi": "/market/shop/ldxp-fdgawkls",
   "https://wzyp.cn/item/27y4i4": "/market/shop/ldxp-fdgawkls",
+  "https://wzyp.cn/item/9chrx6": "/market/shop/ldxp-9zv1izho",
+  "https://wzyp.cn/item/md3n4q": "/market/shop/ldxp-9zv1izho",
+  "https://wzyp.cn/item/vefv37": "/market/shop/ldxp-mf950zrs",
+  "https://wzyp.cn/item/gqgyy8": "/market/shop/ldxp-gueoi7z9",
+  "https://wzyp.cn/item/vjfchk": "/market/shop/ldxp-aidp",
+  "https://wzyp.cn/item/jrx4q0": "/market/shop/ldxp-aidp",
+  "https://wzyp.cn/item/3ijm50": "/market/shop/ldxp-aidp",
+  "https://wzyp.cn/item/7vjfmr": "/market/shop/ldxp-yunshuai",
+  "https://wzyp.cn/item/yxtnpd": "/market/shop/ldxp-3v6xrtoj",
+  "https://wzyp.cn/item/6cmdok": "/market/shop/ldxp-42ayntm3",
+  "https://wzyp.cn/item/othscf": "/market/shop/ldxp-jyo0x15l",
+  "https://wzyp.cn/item/1rukjt": "/market/shop/ldxp-aidijia",
+  "https://wzyp.cn/item/i7s27p": "/market/shop/ldxp-aidijia",
+  "https://wzyp.cn/item/p0qths": "/market/shop/ldxp-aidijia",
+  "https://wzyp.cn/item/bdhr5p": "/market/shop/ldxp-zyc",
+  "https://wzyp.cn/item/bezrai": "/market/shop/ldxp-wjgysheh",
+  "https://wzyp.cn/item/8rone4": "/market/shop/ldxp-ujfekshb",
+  "https://wzyp.cn/item/bmkltd": "/market/shop/ldxp-paxovovj",
+  "https://wzyp.cn/item/9yshzf": "/market/shop/ldxp-paxovovj",
+  "https://wzyp.cn/item/dzx3z0": "/market/shop/ldxp-a527dvfs",
+  "https://wzyp.cn/item/lieej3": "/market/shop/ldxp-a527dvfs",
+  "https://wzyp.cn/item/5qjp2a": "/market/shop/ldxp-aying",
+  "https://wzyp.cn/item/6iqoo0": "/market/shop/ldxp-aying",
+  "https://wzyp.cn/item/jyu4js": "/market/shop/ldxp-aying",
+  "https://wzyp.cn/item/434bn8": "/market/shop/ldxp-j8canm9q",
+  "https://wzyp.cn/item/3sbx8j": "/market/shop/ldxp-zpisrc7g",
+  "https://wzyp.cn/item/ybdtrp": "/market/shop/ldxp-v3n6d2jm",
+  "https://wzyp.cn/item/sigs7q": "/market/shop/ldxp-su0t2op3",
+  "https://wzyp.cn/item/ob4vri": "/market/shop/ldxp-m24hf217",
+  "https://wzyp.cn/item/wzwq1h": "/market/shop/ldxp-5ab1ga53",
+  "https://wzyp.cn/item/vtjj17": "/market/shop/ldxp-5ab1ga53",
+  "https://wzyp.cn/item/r89i9h": "/market/shop/ldxp-qgsfqugb",
+  "https://wzyp.cn/item/b19n0d": "/market/shop/ldxp-qgsfqugb",
+  "https://wzyp.cn/item/6lrcl8": "/market/shop/ldxp-yanwan",
+  "https://wzyp.cn/item/rvtnsf": "/market/shop/ldxp-yanwan",
+  "https://wzyp.cn/item/6irg1l": "/market/shop/ldxp-cloudborne",
+  "https://wzyp.cn/item/7ospfc": "/market/shop/ldxp-z65qs0qg",
+  "https://wzyp.cn/item/5seraw": "/market/shop/ldxp-lqan0nqh",
+  "https://wzyp.cn/item/b0lfvi": "/market/shop/ldxp-nfcg5cvm",
+  "https://wzyp.cn/item/xzqem0": "/market/shop/ldxp-3551zdcx",
+  "https://wzyp.cn/item/xohjrp": "/market/shop/ldxp-fdgawkls",
+  "https://wzyp.cn/item/3jazf9": "/market/shop/ldxp-j5jtn9uq",
+  "https://wzyp.cn/item/3x3dhb": "/market/shop/ldxp-qiujiuyi",
+  "https://wzyp.cn/item/5mpff3": "/market/shop/ldxp-cursor",
+  "https://wzyp.cn/item/5x393c": "/market/shop/ldxp-86ca7ta7",
+  "https://wzyp.cn/item/71im3b": "/market/shop/ldxp-86ca7ta7",
+  "https://wzyp.cn/item/6veqpv": "/market/shop/ldxp-2tf3cyfl",
+  "https://wzyp.cn/item/dhifhf": "/market/shop/ldxp-2tf3cyfl",
+  "https://wzyp.cn/item/86zjhe": "/market/shop/ldxp-2fwnneys",
+  "https://wzyp.cn/item/aamw6x": "/market/shop/ldxp-pmpequ1w",
+  "https://wzyp.cn/item/i1fx39": "/market/shop/ldxp-a24520n6",
+  "https://wzyp.cn/item/mbeix5": "/market/shop/ldxp-z6i0vz0q",
+  "https://wzyp.cn/item/o4kitn": "/market/shop/ldxp-cxqc168",
+  "https://wzyp.cn/item/whw1yk": "/market/shop/ldxp-ouj1hpbv",
 };
 
 function normalizeSpecMatchText(raw: string): string {
@@ -429,6 +483,21 @@ async function probeDirectUrl(rawUrl: string): Promise<DirectProbeBundle | null>
   const stockCountMatch = plain.match(/库存[：:\s(（]*(\d+)[)）\s]*/);
   if (stockCountMatch) {
     const qty = Number(stockCountMatch[1]);
+    if (Number.isFinite(qty)) {
+      return {
+        defaultProbe: {
+          stockStatus: qty > 0 ? "in_stock" : "out_of_stock",
+          stockCount: qty,
+          stockSource: "direct",
+        },
+      };
+    }
+  }
+
+  // 4d-0. Next.js Flight / SSR JSON explicit numeric stock (e.g. `"stock_available":22474`)
+  const stockAvailMatch = html.match(/\\?"stock_available\\?"\s*:\s*(\d+)/);
+  if (stockAvailMatch) {
+    const qty = Number(stockAvailMatch[1]);
     if (Number.isFinite(qty)) {
       return {
         defaultProbe: {
