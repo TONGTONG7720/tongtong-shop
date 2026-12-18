@@ -233,14 +233,23 @@ body {
   animation: shimmerSweep 0.85s ease-out;
 }
 
-/* VIP 1-10 Dynamic Tier Keyframes & Effects */
+/* VIP 1-10 Progressive Luxury Keyframes & Effects */
+@keyframes vipBorderSpin {
+  0% {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
 @keyframes vipSweep {
   0% {
-    transform: translateX(-140%) skewX(-20deg);
+    transform: translateX(-160%) skewX(-22deg);
   }
-  55%,
+  52%,
   100% {
-    transform: translateX(260%) skewX(-20deg);
+    transform: translateX(280%) skewX(-22deg);
   }
 }
 
@@ -254,39 +263,140 @@ body {
   }
 }
 
-@keyframes vipPulseGlow {
+@keyframes vipAuraBreath {
   0%,
   100% {
-    box-shadow: 0 0 0 0 rgba(217, 119, 87, 0.3), 0 4px 14px -4px rgba(217, 119, 87, 0.35);
+    box-shadow:
+      0 0 10px -2px var(--vip-glow-a, rgba(251, 191, 36, 0.35)),
+      0 0 22px -6px var(--vip-glow-b, rgba(217, 119, 87, 0.25));
   }
   50% {
-    box-shadow: 0 0 0 4px rgba(245, 195, 150, 0.16), 0 6px 22px -4px rgba(16, 163, 127, 0.42);
+    box-shadow:
+      0 0 18px 1px var(--vip-glow-a, rgba(251, 191, 36, 0.55)),
+      0 0 34px -3px var(--vip-glow-b, rgba(217, 119, 87, 0.42));
   }
 }
 
-.vip-badge-sweep {
+@keyframes vipTwinkle {
+  0%,
+  100% {
+    opacity: 0.2;
+    transform: scale(0.75);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes vipShimmerText {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes vipIconPulse {
+  0%,
+  100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 3px currentColor);
+  }
+  50% {
+    transform: scale(1.08);
+    filter: drop-shadow(0 0 7px currentColor);
+  }
+}
+
+.vip-border-beam {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 260%;
+  aspect-ratio: 1 / 1;
+  pointer-events: none;
+  animation: vipBorderSpin var(--vip-spin-dur, 4s) linear infinite;
+}
+
+.vip-sweep-slow,
+.vip-sweep-mid,
+.vip-sweep-fast {
   position: relative;
   overflow: hidden;
 }
 
-.vip-badge-sweep::after {
+.vip-sweep-slow::after,
+.vip-sweep-mid::after,
+.vip-sweep-fast::after {
   content: "";
   position: absolute;
   inset: 0;
-  width: 42%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
-  transform: translateX(-140%) skewX(-20deg);
+  width: 44%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.12) 30%,
+    rgba(255, 255, 255, 0.52) 50%,
+    rgba(255, 255, 255, 0.12) 70%,
+    transparent 100%
+  );
+  transform: translateX(-160%) skewX(-22deg);
   pointer-events: none;
+}
+
+.vip-sweep-slow::after {
+  animation: vipSweep 5.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.vip-sweep-mid::after {
   animation: vipSweep 3.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+.vip-sweep-fast::after {
+  width: 48%;
+  animation: vipSweep 2.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 .vip-gradient-flow {
-  background-size: 200% 200%;
+  background-size: 240% 240%;
   animation: vipGradientFlow 4.2s ease infinite;
 }
 
-.vip-aura-pulse {
-  animation: vipPulseGlow 2.8s ease-in-out infinite;
+.vip-aura-breath {
+  animation: vipAuraBreath 2.8s ease-in-out infinite;
+}
+
+.vip-twinkle {
+  animation: vipTwinkle 2.1s ease-in-out infinite;
+}
+
+.vip-twinkle-delay {
+  animation: vipTwinkle 2.4s ease-in-out 0.9s infinite;
+}
+
+.vip-text-diamond {
+  background-image: linear-gradient(110deg, #e0f2fe 0%, #ffffff 35%, #7dd3fc 52%, #e0f2fe 75%, #ffffff 100%);
+  background-size: 220% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: vipShimmerText 3.2s ease infinite;
+}
+
+.vip-text-gold {
+  background-image: linear-gradient(110deg, #fef08a 0%, #ffffff 28%, #fbbf24 50%, #fde68a 72%, #f59e0b 100%);
+  background-size: 220% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: vipShimmerText 2.8s ease infinite;
+}
+
+.vip-icon-pulse {
+  animation: vipIconPulse 2.4s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -296,13 +406,23 @@ body {
   .animate-halo-spin,
   .brand-shine-text,
   .btn-shimmer::after,
-  .vip-badge-sweep::after,
+  .vip-border-beam,
+  .vip-sweep-slow::after,
+  .vip-sweep-mid::after,
+  .vip-sweep-fast::after,
   .vip-gradient-flow,
-  .vip-aura-pulse {
+  .vip-aura-breath,
+  .vip-twinkle,
+  .vip-twinkle-delay,
+  .vip-text-diamond,
+  .vip-text-gold,
+  .vip-icon-pulse {
     animation: none !important;
   }
 
-  .brand-shine-text {
+  .brand-shine-text,
+  .vip-text-diamond,
+  .vip-text-gold {
     background-position: 50% 50% !important;
   }
 }

@@ -825,7 +825,7 @@ export default function AdminAgentsPage() {
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-2.5 rounded-2xl border border-black/[0.07] bg-[#09090b] p-4">
+            <div className="flex flex-wrap items-center gap-3.5 rounded-2xl border border-black/[0.08] bg-gradient-to-br from-[#07080d] via-[#0d1018] to-[#09090b] p-5 sm:p-6 shadow-inner">
               {config.vipTiers.map((t) => (
                 <VipBadge key={t.level} level={t.level} size="md" showTitle customTitle={t.name} />
               ))}
