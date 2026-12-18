@@ -3,6 +3,7 @@ import { Prisma, prisma, type Order } from "@/lib/prisma";
 import { resolveSkuSource } from "@/lib/supplier-sources";
 import { getSetting } from "@/server/settings";
 import { calculateOrderPricing } from "@/server/pricing";
+import { recalculateAgentVipLevel } from "@/server/agent-pricing";
 import { createCommissionForCompletedOrder, resolveAffiliateAgent } from "@/server/affiliate";
 import { hashPassword } from "@/server/auth";
 import { createNewApiRedemption } from "@/server/newapi";
@@ -119,13 +120,25 @@ export async function createOrder(params: {
     couponCode: params.couponCode,
     userId: params.userId,
     guestEmail: normalizedGuestEmail,
-  });
-
-  const agent = await resolveAffiliateAgent({
-    buyerUserId: params.userId,
-    buyerReferrerId: params.userReferrerId,
     affCookieCode: params.affCookieCode,
   });
+
+  const legacyAgent =
+    pricing.pricingMode === "RETAIL"
+      ? await resolveAffiliateAgent({
+          buyerUserId: params.userId,
+          buyerReferrerId: params.userReferrerId,
+          affCookieCode: params.affCookieCode,
+        })
+      : null;
+
+  const resolvedAgentId =
+    pricing.pricingMode === "AGENT_REFERRAL"
+      ? pricing.directAgentId
+      : pricing.pricingMode === "RETAIL"
+        ? legacyAgent?.id ?? null
+        : null;
+  const resolvedSuperAgentId = pricing.superAgentId ?? null;
 
   const [affSettings, pricingSettings] = await Promise.all([
     getSetting("affiliate"),
@@ -227,7 +240,12 @@ export async function createOrder(params: {
         payChannel: params.payChannel,
         status: "PENDING",
         formData: Object.keys(submittedForm).length > 0 ? submittedForm : undefined,
-        agentId: agent?.id ?? null,
+        agentId: resolvedAgentId,
+        superAgentId: resolvedSuperAgentId,
+        orderPricingMode: pricing.pricingMode,
+        pricingBreakdown: pricing.pricingBreakdown
+          ? (pricing.pricingBreakdown as unknown as Prisma.InputJsonValue)
+          : undefined,
         renewSeatId: params.renewSeatId ?? null,
         expiresAt,
         ip: params.ip ?? null,
@@ -815,10 +833,11 @@ export async function refundOrder(params: {
   note?: string;
   ip?: string | null;
 }): Promise<Order> {
+  const agentSystem = await getSetting("agentSystem");
   const updated = await prisma.$transaction(async (tx) => {
     const order = await tx.order.findUnique({
       where: { id: params.orderId },
-      include: { commission: true },
+      include: { commissions: true },
     });
     if (!order) throw new OrderError("订单不存在", "ORDER_NOT_FOUND", 404);
     if (!["PAID", "PROCESSING", "COMPLETED", "FAILED"].includes(order.status)) {
@@ -847,35 +866,44 @@ export async function refundOrder(params: {
       data: { status: "RELEASED" },
     });
 
-    // Reverse commission
-    if (order.commission) {
-      if (order.commission.status === "FROZEN") {
+    // Reverse all commissions on this order (both DIRECT and TEAM_SPREAD)
+    for (const comm of order.commissions) {
+      if (comm.status === "FROZEN") {
         await tx.commission.update({
-          where: { id: order.commission.id },
+          where: { id: comm.id },
           data: { status: "CANCELLED" },
         });
-      } else if (order.commission.status === "AVAILABLE") {
+      } else if (comm.status === "AVAILABLE") {
         await tx.commission.update({
-          where: { id: order.commission.id },
+          where: { id: comm.id },
           data: { status: "CANCELLED" },
         });
         const agent = await tx.user.update({
-          where: { id: order.commission.agentId },
+          where: { id: comm.agentId },
           data: {
-            commissionBalance: { decrement: order.commission.amount },
+            commissionBalance: { decrement: comm.amount },
           },
           select: { commissionBalance: true },
         });
         await tx.commissionLog.create({
           data: {
-            userId: order.commission.agentId,
-            change: order.commission.amount.neg(),
+            userId: comm.agentId,
+            change: comm.amount.neg(),
             balanceAfter: agent.commissionBalance,
             type: "REFUND_CLAWBACK",
-            refId: order.commission.id,
+            refId: comm.id,
           },
         });
       }
+    }
+
+    // Recompute VIP levels for any involved agents (automatic downgrade if refunded below threshold)
+    const affectedIds = new Set<string>();
+    if (refunded.userId) affectedIds.add(refunded.userId);
+    if (refunded.agentId) affectedIds.add(refunded.agentId);
+    if (refunded.superAgentId) affectedIds.add(refunded.superAgentId);
+    for (const uid of affectedIds) {
+      await recalculateAgentVipLevel(tx, uid, agentSystem.vipTiers);
     }
 
     return refunded;

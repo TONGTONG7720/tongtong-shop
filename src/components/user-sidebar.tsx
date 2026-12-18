@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from "react";
+import NextLink from "next/link";
 import { motion, useReducedMotion } from "motion/react";
 import {
   ArrowUpRight,
+  Briefcase,
   Check,
   Copy,
   Headphones,
@@ -19,12 +21,14 @@ import {
   Users,
 } from "lucide-react";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
+import { VipBadge } from "@/components/vip-badge";
 
 export interface UserSidebarProps {
   user: {
     nickname: string | null;
     email: string;
-    role: "USER" | "STAFF" | "ADMIN";
+    role: "USER" | "AGENT" | "SUPER_AGENT" | "STAFF" | "ADMIN";
+    vipLevel?: number;
     affCode: string;
     commissionBalance: string;
   };
@@ -71,8 +75,17 @@ export function UserSidebar({ user, counts }: UserSidebarProps) {
     { href: "/user/settings", label: "账号设置", icon: Settings, badge: null },
   ];
 
+  const isAgent = user.role === "AGENT" || user.role === "SUPER_AGENT";
   const roleBadge =
-    user.role === "ADMIN" ? "SUPER ADMIN" : user.role === "STAFF" ? "客服专员" : "VIP 会员";
+    user.role === "ADMIN"
+      ? "SUPER ADMIN"
+      : user.role === "STAFF"
+        ? "客服专员"
+        : user.role === "SUPER_AGENT"
+          ? "超级代理"
+          : user.role === "AGENT"
+            ? "合作代理"
+            : "VIP 会员";
 
   async function copyAffCode() {
     try {
@@ -176,11 +189,14 @@ export function UserSidebar({ user, counts }: UserSidebarProps) {
             </div>
 
             {/* Role + Quick Copy AffCode Strip */}
-            <div className="mt-3 flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-[#f4f2ec] px-2.5 py-1 text-[10px] font-bold text-[#09090b] dark:border-white/10 dark:bg-white/[0.07] dark:text-zinc-200">
-                <ShieldCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                {roleBadge}
-              </span>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-[#f4f2ec] px-2.5 py-1 text-[10px] font-bold text-[#09090b] dark:border-white/10 dark:bg-white/[0.07] dark:text-zinc-200">
+                  <ShieldCheck className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  {roleBadge}
+                </span>
+                {isAgent && <VipBadge level={user.vipLevel ?? 1} size="xs" />}
+              </div>
               <button
                 type="button"
                 onClick={() => void copyAffCode()}
@@ -203,6 +219,18 @@ export function UserSidebar({ user, counts }: UserSidebarProps) {
 
             {/* Vertical Navigation */}
             <nav className="mt-4 space-y-1">
+              {isAgent && (
+                <NextLink
+                  href="/agent"
+                  className="mb-2 flex items-center justify-between rounded-xl border border-amber-500/30 bg-gradient-to-r from-[#09090b] to-zinc-800 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition-all hover:opacity-95 dark:border-amber-400/30"
+                >
+                  <span className="flex items-center gap-2">
+                    <Briefcase className="h-4 w-4 text-amber-300" />
+                    进入代理工作台
+                  </span>
+                  <ArrowUpRight className="h-3.5 w-3.5 text-amber-300" />
+                </NextLink>
+              )}
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active =

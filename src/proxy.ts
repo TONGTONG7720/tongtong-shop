@@ -2,7 +2,7 @@ import createMiddleware from "next-intl/middleware";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { routing } from "./i18n/routing";
-import { AFF_COOKIE_NAME } from "./server/auth";
+import { AFF_COOKIE_NAME, AGENT_INVITE_COOKIE_NAME } from "./server/auth";
 import {
   isBlockedExploitPath,
   isCrossSiteCsrfRequest,
@@ -138,15 +138,11 @@ export function proxy(request: NextRequest) {
 
   const rawAff = searchParams.get("aff")?.trim();
   const affCode = rawAff && /^[A-Za-z0-9_-]{2,24}$/.test(rawAff) ? rawAff : null;
+  const rawInvite = searchParams.get("agentInvite")?.trim();
+  const agentInviteCode =
+    rawInvite && /^[A-Za-z0-9_-]{2,24}$/.test(rawInvite) ? rawInvite : null;
 
-  // Admin, Pay, API routes skip next-intl routing, but still record ?aff=CODE if present
-  if (
-    pathname.startsWith("/api") ||
-    pathname.startsWith("/admin") ||
-    pathname.startsWith("/pay")
-  ) {
-    const res = NextResponse.next();
-    res.headers.set("X-Robots-Tag", "noindex, nofollow");
+  function attachAttributionCookies(res: NextResponse) {
     if (affCode) {
       res.cookies.set(AFF_COOKIE_NAME, affCode.toUpperCase(), {
         httpOnly: true,
@@ -156,19 +152,32 @@ export function proxy(request: NextRequest) {
         maxAge: 30 * 24 * 60 * 60,
       });
     }
+    if (agentInviteCode) {
+      res.cookies.set(AGENT_INVITE_COOKIE_NAME, agentInviteCode.toUpperCase(), {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+        maxAge: 7 * 24 * 60 * 60,
+      });
+    }
+  }
+
+  // Admin, Agent, Pay, API routes skip next-intl routing, but still record ?aff= / ?agentInvite= if present
+  if (
+    pathname.startsWith("/api") ||
+    pathname.startsWith("/admin") ||
+    pathname.startsWith("/agent") ||
+    pathname.startsWith("/pay")
+  ) {
+    const res = NextResponse.next();
+    res.headers.set("X-Robots-Tag", "noindex, nofollow");
+    attachAttributionCookies(res);
     return res;
   }
 
   const response = intlMiddleware(request);
-  if (affCode) {
-    response.cookies.set(AFF_COOKIE_NAME, affCode.toUpperCase(), {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-      path: "/",
-      maxAge: 30 * 24 * 60 * 60,
-    });
-  }
+  attachAttributionCookies(response);
   return response;
 }
 

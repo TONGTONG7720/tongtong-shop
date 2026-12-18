@@ -3,17 +3,20 @@
 import * as React from "react";
 import { Check, Copy, Edit3, Search, ShieldBan, ShieldCheck, X } from "lucide-react";
 import { Badge, Button, Card, Input } from "@/components/ui/primitives";
+import { VipBadge } from "@/components/vip-badge";
 
 interface UserItem {
   id: string;
   email: string;
   nickname: string | null;
-  role: "USER" | "STAFF" | "ADMIN";
+  role: "USER" | "AGENT" | "SUPER_AGENT" | "STAFF" | "ADMIN";
   status: "ACTIVE" | "BANNED";
   affCode: string;
+  vipLevel?: number;
   customCommissionRate: string | null;
   commissionBalance: string;
   referrer: { email: string; affCode: string } | null;
+  parentAgent?: { email: string; affCode: string } | null;
   _count: { orders: number; referrals: number };
 }
 
@@ -108,7 +111,7 @@ export default function AdminUsersPage() {
 
   const filtered = items.filter((u) => {
     if (filter === "BANNED" && u.status !== "BANNED") return false;
-    if (["USER", "STAFF", "ADMIN"].includes(filter) && u.role !== filter) return false;
+    if (["USER", "AGENT", "SUPER_AGENT", "STAFF", "ADMIN"].includes(filter) && u.role !== filter) return false;
     const q = searchQ.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -175,6 +178,8 @@ export default function AdminUsersPage() {
             [
               { key: "all", label: `全部 (${items.length})` },
               { key: "USER", label: "普通会员" },
+              { key: "AGENT", label: "代理商" },
+              { key: "SUPER_AGENT", label: "超级代理" },
               { key: "STAFF", label: "售后客服" },
               { key: "ADMIN", label: "超管" },
               { key: "BANNED", label: `已封禁 (${bannedCount})` },
@@ -234,6 +239,9 @@ export default function AdminUsersPage() {
                         <span className="font-semibold text-[#09090b] dark:text-white">
                           {u.email}
                         </span>
+                        {(u.role === "AGENT" || u.role === "SUPER_AGENT") && (
+                          <VipBadge level={u.vipLevel ?? 1} size="xs" />
+                        )}
                         {u.status === "BANNED" && <Badge variant="danger">已封禁</Badge>}
                       </div>
                       {u.nickname && <p className="text-[11px] text-zinc-400">{u.nickname}</p>}
@@ -328,6 +336,8 @@ export default function AdminUsersPage() {
                         }
                       >
                         <option value="USER">USER</option>
+                        <option value="AGENT">AGENT</option>
+                        <option value="SUPER_AGENT">SUPER_AGENT</option>
                         <option value="STAFF">STAFF</option>
                         <option value="ADMIN">ADMIN</option>
                       </select>

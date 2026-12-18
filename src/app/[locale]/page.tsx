@@ -1,7 +1,10 @@
+import { cookies } from "next/headers";
 import { getTranslations } from "next-intl/server";
 import { Megaphone, ArrowRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { computeEffectiveManualSkuStock, resolveSkuSource } from "@/lib/supplier-sources";
+import { AFF_COOKIE_NAME, getCurrentUser } from "@/server/auth";
+import { resolveBatchSkuPricing, resolveStorefrontContext } from "@/server/agent-pricing";
 import { getSetting } from "@/server/settings";
 import { Link } from "@/i18n/navigation";
 import { HeroTerminal } from "@/components/hero-terminal";
@@ -17,12 +20,17 @@ export default async function HomePage({
   params: Promise<{ locale: string }>;
 }) {
   const { locale } = await params;
-  const [tHero, tHome] = await Promise.all([
+  const cookieStore = await cookies();
+  const affCookieCode = cookieStore.get(AFF_COOKIE_NAME)?.value;
+
+  const [tHero, tHome, currentUser] = await Promise.all([
     getTranslations("hero"),
     getTranslations("home"),
+    getCurrentUser(),
   ]);
 
-  const [categories, products, announcements, faqs, tutorials, remoteSetup, pricing] = await Promise.all([
+  const [categories, products, announcements, faqs, tutorials, remoteSetup, pricing, storefrontCtx] =
+    await Promise.all([
     prisma.category.findMany({ orderBy: [{ sort: "asc" }, { createdAt: "asc" }] }),
     prisma.product.findMany({
       where: { status: "ACTIVE" },
@@ -68,7 +76,31 @@ export default async function HomePage({
     }),
     getSetting("remoteSetup"),
     getSetting("pricing"),
+    resolveStorefrontContext({ user: currentUser, affCookieCode }),
   ]);
+
+  const allPricableSkus = products.flatMap((p) =>
+    p.skus.map((s) => ({
+      id: s.id,
+      price: s.price,
+      originalPrice: s.originalPrice,
+      product: { supplierConfig: p.supplierConfig },
+    }))
+  );
+  const resolvedPriceMap = await resolveBatchSkuPricing(allPricableSkus, storefrontCtx);
+
+  const effectiveRemoteSetup =
+    storefrontCtx.brand?.enabled
+      ? {
+          ...remoteSetup,
+          enabled:
+            remoteSetup.enabled &&
+            Boolean(storefrontCtx.brand.wechatId || storefrontCtx.brand.qrCodeUrl),
+          wechatId: storefrontCtx.brand.wechatId || "",
+          qrCodeUrl: storefrontCtx.brand.qrCodeUrl || "",
+          serviceHours: storefrontCtx.brand.serviceHours || remoteSetup.serviceHours,
+        }
+      : remoteSetup;
 
   const catalogProducts: CatalogProduct[] = products
     .filter((p) => p.skus.length > 0)
@@ -102,6 +134,14 @@ export default async function HomePage({
           stockCount = 0;
         }
       }
+      const resolved = resolvedPriceMap.get(displaySku.id);
+      const effPrice = resolved ? resolved.displayPrice : Number(displaySku.price);
+      const effOriginal = resolved
+        ? resolved.originalPrice
+        : displaySku.originalPrice
+          ? Number(displaySku.originalPrice)
+          : null;
+
       return {
         id: p.id,
         categoryId: p.categoryId,
@@ -112,8 +152,8 @@ export default async function HomePage({
         descriptionEn: p.descriptionEn,
         brand: p.brand,
         deliveryType: p.deliveryType,
-        minPrice: displaySku.price.toFixed(2),
-        originalPrice: displaySku.originalPrice ? displaySku.originalPrice.toFixed(2) : null,
+        minPrice: effPrice.toFixed(2),
+        originalPrice: effOriginal ? effOriginal.toFixed(2) : null,
         skuCount: p.skus.length,
         stockCount,
       };
@@ -162,7 +202,7 @@ export default async function HomePage({
         products={catalogProducts}
       />
 
-      <RemoteSetupBanner settings={remoteSetup} locale={locale} />
+      <RemoteSetupBanner settings={effectiveRemoteSetup} locale={locale} />
 
       <HomeBentoFaq
         locale={locale}

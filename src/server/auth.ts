@@ -9,6 +9,7 @@ import { getSetting } from "@/server/settings";
 export const SESSION_COOKIE_NAME = "ai_shop_session";
 export const ORDER_ACCESS_COOKIE_PREFIX = "ai_shop_order_";
 export const AFF_COOKIE_NAME = "ai_shop_aff";
+export const AGENT_INVITE_COOKIE_NAME = "ai_shop_agent_invite";
 export const DUMMY_BCRYPT_HASH =
   "$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
 
@@ -141,6 +142,24 @@ export function canRoleAccess(role: Role, required: "STAFF" | "ADMIN"): boolean 
   return role === "STAFF" || role === "ADMIN";
 }
 
+export function isAgentRole(role: Role): boolean {
+  return role === "AGENT" || role === "SUPER_AGENT";
+}
+
+export async function requireAgent(minTier: "AGENT" | "SUPER_AGENT" = "AGENT"): Promise<User> {
+  const user = await requireUser();
+  if (user.status !== "ACTIVE") {
+    throw new AuthError("账号已被禁用", 403, "BANNED");
+  }
+  if (minTier === "SUPER_AGENT" && user.role !== "SUPER_AGENT") {
+    throw new AuthError("需要超级代理商权限", 403, "FORBIDDEN");
+  }
+  if (user.role !== "AGENT" && user.role !== "SUPER_AGENT") {
+    throw new AuthError("需要认证代理商权限", 403, "FORBIDDEN");
+  }
+  return user;
+}
+
 export async function sendEmailVerificationCode(params: {
   email: string;
   purpose: "REGISTER" | "RESET_PASSWORD";
@@ -227,6 +246,7 @@ export async function registerUser(params: {
   password: string;
   nickname?: string;
   affCodeCookie?: string | null;
+  agentInviteCode?: string | null;
 }): Promise<User> {
   const email = params.email.trim().toLowerCase();
   const existing = await prisma.user.findUnique({ where: { email } });
@@ -234,8 +254,29 @@ export async function registerUser(params: {
     throw new AuthError("该邮箱已注册", 409, "EMAIL_EXISTS");
   }
 
+  let role: Role = "USER";
   let referrerId: string | null = null;
-  if (params.affCodeCookie) {
+  let parentAgentId: string | null = null;
+
+  const cleanInvite = params.agentInviteCode?.trim().toUpperCase();
+  if (cleanInvite) {
+    const superAgent = await prisma.user.findUnique({
+      where: { affCode: cleanInvite },
+      select: { id: true, role: true, status: true, email: true },
+    });
+    if (
+      superAgent &&
+      superAgent.status === "ACTIVE" &&
+      superAgent.role === "SUPER_AGENT" &&
+      superAgent.email.toLowerCase() !== email
+    ) {
+      role = "AGENT";
+      parentAgentId = superAgent.id;
+      referrerId = superAgent.id;
+    }
+  }
+
+  if (!referrerId && params.affCodeCookie) {
     const referrer = await prisma.user.findUnique({
       where: { affCode: params.affCodeCookie.trim().toUpperCase() },
       select: { id: true, status: true, email: true },
@@ -259,9 +300,12 @@ export async function registerUser(params: {
       email,
       passwordHash,
       nickname: params.nickname?.trim() || email.split("@")[0],
+      role,
       emailVerified: true,
       affCode,
       referrerId,
+      parentAgentId,
+      vipLevel: 1,
     },
   });
 }

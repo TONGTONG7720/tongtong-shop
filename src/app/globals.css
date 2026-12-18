@@ -233,13 +233,72 @@ body {
   animation: shimmerSweep 0.85s ease-out;
 }
 
+/* VIP 1-10 Dynamic Tier Keyframes & Effects */
+@keyframes vipSweep {
+  0% {
+    transform: translateX(-140%) skewX(-20deg);
+  }
+  55%,
+  100% {
+    transform: translateX(260%) skewX(-20deg);
+  }
+}
+
+@keyframes vipGradientFlow {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes vipPulseGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(217, 119, 87, 0.3), 0 4px 14px -4px rgba(217, 119, 87, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(245, 195, 150, 0.16), 0 6px 22px -4px rgba(16, 163, 127, 0.42);
+  }
+}
+
+.vip-badge-sweep {
+  position: relative;
+  overflow: hidden;
+}
+
+.vip-badge-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.42), transparent);
+  transform: translateX(-140%) skewX(-20deg);
+  pointer-events: none;
+  animation: vipSweep 3.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.vip-gradient-flow {
+  background-size: 200% 200%;
+  animation: vipGradientFlow 4.2s ease infinite;
+}
+
+.vip-aura-pulse {
+  animation: vipPulseGlow 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-float-slow,
   .animate-aurora,
   .animate-marquee,
   .animate-halo-spin,
   .brand-shine-text,
-  .btn-shimmer::after {
+  .btn-shimmer::after,
+  .vip-badge-sweep::after,
+  .vip-gradient-flow,
+  .vip-aura-pulse {
     animation: none !important;
   }
 

@@ -1,8 +1,13 @@
 import { prisma } from "@/lib/prisma";
 import { redis } from "@/lib/redis";
 import type { PricingSettings } from "@/lib/supplier-sources";
+import {
+  DEFAULT_AGENT_SYSTEM_SETTINGS,
+  normalizeVipTiers,
+  type AgentSystemSettings,
+} from "@/lib/vip-tiers";
 
-export type { PricingSettings };
+export type { PricingSettings, AgentSystemSettings };
 
 export interface SiteSettings {
   name: string;
@@ -109,6 +114,7 @@ export interface AllSettings {
   affiliate: AffiliateSettings;
   security: SecuritySettings;
   remoteSetup: RemoteSetupSettings;
+  agentSystem: AgentSystemSettings;
 }
 
 export const DEFAULT_SETTINGS: AllSettings = {
@@ -211,6 +217,7 @@ export const DEFAULT_SETTINGS: AllSettings = {
     supportTools: "ToDesk / 向日葵 / 腾讯会议",
     note: "添加好友请备注【订单号】或【远程搭建】，通过后立即安排远程安装调试。",
   },
+  agentSystem: DEFAULT_AGENT_SYSTEM_SETTINGS,
 };
 
 export type SettingKey = keyof AllSettings;
@@ -218,22 +225,37 @@ export type SettingKey = keyof AllSettings;
 const CACHE_PREFIX = "ai_shop:setting:";
 const CACHE_TTL_SEC = 60;
 
+function normalizeSettingValue<K extends SettingKey>(key: K, raw: AllSettings[K]): AllSettings[K] {
+  if (key === "agentSystem") {
+    const as = raw as AgentSystemSettings;
+    return {
+      ...DEFAULT_AGENT_SYSTEM_SETTINGS,
+      ...as,
+      vipTiers: normalizeVipTiers(as?.vipTiers),
+    } as AllSettings[K];
+  }
+  return raw;
+}
+
 export async function getSetting<K extends SettingKey>(key: K): Promise<AllSettings[K]> {
   const cacheKey = `${CACHE_PREFIX}${key}`;
   try {
     const cached = await redis.get(cacheKey);
     if (cached) {
-      return { ...DEFAULT_SETTINGS[key], ...JSON.parse(cached) } as AllSettings[K];
+      return normalizeSettingValue(
+        key,
+        { ...DEFAULT_SETTINGS[key], ...JSON.parse(cached) } as AllSettings[K]
+      );
     }
   } catch {
     // Fallback to DB if Redis is unavailable
   }
 
   const row = await prisma.setting.findUnique({ where: { key } });
-  const merged = {
+  const merged = normalizeSettingValue(key, {
     ...DEFAULT_SETTINGS[key],
     ...((row?.value as Record<string, unknown> | undefined) ?? {}),
-  } as AllSettings[K];
+  } as AllSettings[K]);
 
   try {
     await redis.set(cacheKey, JSON.stringify(merged), "EX", CACHE_TTL_SEC);

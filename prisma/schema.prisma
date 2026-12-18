@@ -11,6 +11,10 @@ datasource db {
 enum Role {
   /// 普通注册会员
   USER
+  /// 普通代理 / 挂靠超级代理的子代理
+  AGENT
+  /// 超级代理商（可招募管理下级子代理并配置子代拿货价与直客价）
+  SUPER_AGENT
   /// 客服/运营员工（仅限处理订单与售后工单）
   STAFF
   /// 超级管理员（全站权限）
@@ -161,8 +165,20 @@ model User {
   passwordHash         String
   /// 用户展示昵称（显示在导航栏与工单界面）
   nickname             String?
-  /// 账号角色（USER 普通会员 / STAFF 客服员工 / ADMIN 超级管理员）
+  /// 账号角色（USER 普通会员 / AGENT 普通代理 / SUPER_AGENT 超级代理 / STAFF 客服员工 / ADMIN 超级管理员）
   role                 Role       @default(USER)
+  /// 所属上级超级代理 ID（仅 AGENT 子代理绑定上级 SUPER_AGENT，严格两级代理不裂变三级）
+  parentAgentId        String?
+  /// 上级超级代理关联对象
+  parentAgent          User?      @relation("AgentHierarchy", fields: [parentAgentId], references: [id], onDelete: SetNull)
+  /// 名下全部子代理列表（仅 SUPER_AGENT 使用）
+  subAgents            User[]     @relation("AgentHierarchy")
+  /// 代理当前 VIP 等级（1-10 级，按有效成交额阶梯升降）
+  vipLevel             Int        @default(1)
+  /// 代理累计有效成交金额（元，用于 1-10 级 VIP 阶梯升级计算，退款扣除）
+  totalSalesVolume     Decimal    @default(0) @db.Decimal(12, 2)
+  /// 代理个性化配置 JSON（默认加价策略、定制 VIP 折扣、轻白标店铺信息等）
+  agentConfig          Json?
   /// 账号状态（ACTIVE 正常 / BANNED 封禁）
   status               UserStatus @default(ACTIVE)
   /// 邮箱是否已通过验证码验证（0 未验证 / 1 已验证）
@@ -188,8 +204,12 @@ model User {
   sessions             Session[]
   /// 用户本人下单的所有订单列表
   orders               Order[]         @relation("UserOrders")
-  /// 作为代理推广归因产生的订单列表
+  /// 作为直接代理推广归因产生的订单列表
   agentOrders          Order[]         @relation("AgentOrders")
+  /// 作为上级超级代理关联产生的团队订单列表
+  superAgentOrders     Order[]         @relation("SuperAgentOrders")
+  /// 代理定价中心设置的各 SKU 拿货价/零售价覆盖规则
+  agentSkuPrices       AgentSkuPrice[]
   /// 代理推广产生的佣金明细列表
   commissions          Commission[]
   /// 代理佣金余额账变流水列表
@@ -204,6 +224,8 @@ model User {
   tickets              Ticket[]
   /// 该用户作为管理员/客服的后台操作审计日志
   adminLogs            AdminLog[]
+
+  @@index([parentAgentId])
 }
 
 /// 用户登录会话表（存储登录态 Token 哈希与过期时间）
@@ -354,8 +376,35 @@ model Sku {
   orders       Order[]
   /// 该规格绑定的多店铺货源比价映射列表
   supplierMaps SkuSupplierMap[]
+  /// 各代理或平台超代底价覆写价格列表
+  agentPrices  AgentSkuPrice[]
 
   @@index([productId, status])
+}
+
+/// 代理商分层定价覆写表（含平台超代底价覆盖 + 超级代理子代/直客价覆盖）
+model AgentSkuPrice {
+  id            String   @id @default(cuid())
+  /// 分层键（"PLATFORM" 表示超管对超代底价的单SKU覆写，其余为具体代理 User.id）
+  agentKey      String
+  /// 关联代理用户 ID（PLATFORM 规则时为 NULL）
+  agentId       String?
+  agent         User?    @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  /// 所属商品规格 SKU ID
+  skuId         String
+  sku           Sku      @relation(fields: [skuId], references: [id], onDelete: Cascade)
+  /// 平台对超级代理的单 SKU 供货底价覆写（仅 agentKey="PLATFORM" 使用）
+  floorPrice    Decimal? @db.Decimal(10, 2)
+  /// 超级代理为其名下子代理设置的拿货价
+  subAgentPrice Decimal? @db.Decimal(10, 2)
+  /// 代理设置的推广直客零售价
+  retailPrice   Decimal? @db.Decimal(10, 2)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([agentKey, skuId])
+  @@index([agentId])
+  @@index([skuId])
 }
 
 /// 卡密库存池表（自动发卡模式的兑换码/密钥库存与锁定售出状态）
@@ -498,10 +547,18 @@ model Order {
   deliveryContent   String?      @db.Text
   /// 管理员/客服完成人工代充后填写的执行回执或备注
   receipt           String?      @db.Text
-  /// 推广返佣归属代理用户 ID（关联 User.id）
+  /// 推广返佣归属直接代理用户 ID（关联 User.id）
   agentId           String?
-  /// 推广归属代理关联对象
+  /// 推广归属直接代理关联对象
   agent             User?        @relation("AgentOrders", fields: [agentId], references: [id], onDelete: SetNull)
+  /// 关联上级超级代理用户 ID（子代理拿货/直客推广时同步归因到上级超级代理）
+  superAgentId      String?
+  /// 关联上级超级代理对象
+  superAgent        User?        @relation("SuperAgentOrders", fields: [superAgentId], references: [id], onDelete: SetNull)
+  /// 下单定价模式（RETAIL 普通零售 / AGENT_SELF 代理自购拿货 / AGENT_REFERRAL 代理专属直客链接成交）
+  orderPricingMode  String       @default("RETAIL")
+  /// 下单时刻分层价格与分润快照 JSON（含拿货底价、子代价、直客价、VIP加减等）
+  pricingBreakdown  Json?
   /// 若为席位续费单，关联的原拼车席位 SharedSeat.id
   renewSeatId       String?
   /// 上游供应商侧外部订单号
@@ -531,8 +588,8 @@ model Order {
   sharedSeats SharedSeat[]
   /// 本订单对应的支付回调流水记录
   payments    Payment[]
-  /// 本订单生成的推广返佣记录
-  commission   Commission?
+  /// 本订单生成的推广与两级代理分润记录列表
+  commissions  Commission[]
   /// 本订单关联的售后工单列表
   tickets      Ticket[]
   /// 本订单触发的多店铺比价进货日志列表
@@ -541,6 +598,7 @@ model Order {
   @@index([status, expiresAt])
   @@index([userId, createdAt])
   @@index([agentId])
+  @@index([superAgentId])
 }
 
 /// 支付流水记录表（订单关联的支付渠道回调流水号与实付金额）
@@ -567,7 +625,7 @@ model Payment {
   @@index([orderId])
 }
 
-/// 推广返佣明细表（每笔推广订单产生的佣金、冻结期与解冻/冲正状态）
+/// 推广返佣明细表（每笔订单可按角色产生最多两级分润：DIRECT 直推/差价分润 与 TEAM_SPREAD 上级超代团队差价）
 model Commission {
   /// 返佣记录唯一 ID
   id         String           @id @default(cuid())
@@ -575,11 +633,15 @@ model Commission {
   agentId    String
   /// 获得佣金的代理关联对象
   agent      User             @relation(fields: [agentId], references: [id], onDelete: Cascade)
-  /// 产生本笔佣金的订单 ID（唯一，每单至多一条返佣）
-  orderId    String           @unique
+  /// 产生本笔佣金的订单 ID
+  orderId    String
   /// 产生本笔佣金的订单对象
   order      Order            @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  /// 本笔订单最终生效的返佣比例
+  /// 分润层级类型（DIRECT 直推/零售差价，TEAM_SPREAD 上级超级代理团队差价）
+  tier       String           @default("DIRECT")
+  /// 结算说明备注
+  note       String?
+  /// 本笔订单最终生效的等效返佣比例
   rate       Decimal          @db.Decimal(5, 4)
   /// 本笔应得佣金金额（元）
   amount     Decimal          @db.Decimal(10, 2)
@@ -592,6 +654,7 @@ model Commission {
   /// 佣金状态最后更新时间
   updatedAt  DateTime         @updatedAt
 
+  @@unique([orderId, agentId])
   @@index([status, unfreezeAt])
   @@index([agentId, status])
 }

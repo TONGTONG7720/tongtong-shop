@@ -9,6 +9,7 @@ import {
   ArrowUpRight,
   ChevronRight,
   Coins,
+  Crown,
   FileText,
   FolderTree,
   History,
@@ -68,6 +69,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: "代理与营销",
     items: [
+      { href: "/admin/agents", label: "代理与 VIP", icon: Crown, adminOnly: true },
       { href: "/admin/users", label: "用户与代理", icon: UserCog, adminOnly: true },
       { href: "/admin/commissions", label: "佣金记录", icon: Coins, adminOnly: true },
       { href: "/admin/withdrawals", label: "提现审核", icon: Wallet, adminOnly: true, badgeKey: "withdrawals" },

@@ -27,8 +27,9 @@ export async function GET(req: NextRequest) {
       orderBy: { createdAt: "desc" },
       take: 150,
       include: {
-        user: { select: { email: true, nickname: true } },
-        agent: { select: { email: true, affCode: true } },
+        user: { select: { email: true, nickname: true, role: true, vipLevel: true } },
+        agent: { select: { email: true, affCode: true, role: true, vipLevel: true } },
+        superAgent: { select: { email: true, affCode: true, vipLevel: true } },
         sku: {
           select: {
             id: true,
@@ -37,7 +38,11 @@ export async function GET(req: NextRequest) {
           },
         },
         payments: true,
-        commission: true,
+        commissions: {
+          include: {
+            agent: { select: { email: true, affCode: true, role: true, vipLevel: true } },
+          },
+        },
       },
     });
     return NextResponse.json({ items });

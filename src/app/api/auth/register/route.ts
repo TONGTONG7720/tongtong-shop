@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getClientIp, handleApiError } from "@/lib/request";
 import {
   AFF_COOKIE_NAME,
+  AGENT_INVITE_COOKIE_NAME,
   createSession,
   registerUser,
   verifyEmailVerificationCode,
@@ -15,6 +16,7 @@ const schema = z.object({
   password: z.string().min(6).max(100),
   nickname: z.string().max(40).optional(),
   code: z.string().min(4).max(10),
+  agentInviteCode: z.string().max(32).optional(),
   turnstileToken: z.string().optional(),
 });
 
@@ -43,12 +45,14 @@ export async function POST(req: NextRequest) {
 
     const cookieStore = await cookies();
     const affCodeCookie = cookieStore.get(AFF_COOKIE_NAME)?.value ?? null;
+    const agentInviteCookie = cookieStore.get(AGENT_INVITE_COOKIE_NAME)?.value ?? null;
 
     const user = await registerUser({
       email: body.email,
       password: body.password,
       nickname: body.nickname,
       affCodeCookie,
+      agentInviteCode: body.agentInviteCode || agentInviteCookie,
     });
 
     await createSession(user.id);
@@ -60,6 +64,7 @@ export async function POST(req: NextRequest) {
         nickname: user.nickname,
         role: user.role,
         affCode: user.affCode,
+        vipLevel: user.vipLevel,
       },
     });
   } catch (err) {

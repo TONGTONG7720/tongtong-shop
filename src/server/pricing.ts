@@ -1,4 +1,9 @@
 import { Prisma, prisma } from "@/lib/prisma";
+import {
+  resolveBatchSkuPricing,
+  resolveStorefrontContext,
+  type SkuTierSnapshot,
+} from "@/server/agent-pricing";
 
 export class PricingError extends Error {
   code: string;
@@ -14,6 +19,10 @@ export interface PricingResult {
   discountAmount: Prisma.Decimal;
   totalAmount: Prisma.Decimal;
   couponId: string | null;
+  pricingMode: "RETAIL" | "AGENT_SELF" | "AGENT_REFERRAL";
+  pricingBreakdown: SkuTierSnapshot | null;
+  directAgentId: string | null;
+  superAgentId: string | null;
 }
 
 export async function calculateOrderPricing(params: {
@@ -22,6 +31,7 @@ export async function calculateOrderPricing(params: {
   couponCode?: string | null;
   userId?: string | null;
   guestEmail?: string | null;
+  affCookieCode?: string | null;
 }): Promise<PricingResult> {
   if (!Number.isInteger(params.quantity) || params.quantity <= 0) {
     throw new PricingError("购买数量无效", "INVALID_QTY");
@@ -43,12 +53,43 @@ export async function calculateOrderPricing(params: {
     );
   }
 
-  const unitPrice = new Prisma.Decimal(sku.price);
+  const buyerUser = params.userId
+    ? await prisma.user.findUnique({
+        where: { id: params.userId },
+        select: {
+          id: true,
+          role: true,
+          status: true,
+          affCode: true,
+          nickname: true,
+          vipLevel: true,
+          referrerId: true,
+          parentAgentId: true,
+          agentConfig: true,
+        },
+      })
+    : null;
+
+  const storeCtx = await resolveStorefrontContext({
+    user: buyerUser,
+    affCookieCode: params.affCookieCode,
+  });
+  const tierMap = await resolveBatchSkuPricing([sku], storeCtx);
+  const resolvedTier = tierMap.get(sku.id);
+  const resolvedUnitNum = resolvedTier?.displayPrice ?? Number(sku.price);
+
+  const unitPrice = new Prisma.Decimal(resolvedUnitNum.toFixed(2));
   const subtotal = unitPrice.mul(params.quantity);
   let discountAmount = new Prisma.Decimal(0);
   let couponId: string | null = null;
 
   const rawCode = params.couponCode?.trim();
+  if (rawCode && storeCtx.mode === "AGENT_SELF") {
+    throw new PricingError(
+      "代理拿货价已享渠道底价，不支持叠加平台优惠券",
+      "COUPON_NOT_ALLOWED_FOR_AGENT"
+    );
+  }
   if (rawCode) {
     const coupon = await prisma.coupon.findUnique({
       where: { code: rawCode.toUpperCase() },
@@ -129,5 +170,9 @@ export async function calculateOrderPricing(params: {
     discountAmount,
     totalAmount,
     couponId,
+    pricingMode: storeCtx.mode,
+    pricingBreakdown: resolvedTier?.snapshot ?? null,
+    directAgentId: resolvedTier?.snapshot.directAgentId ?? null,
+    superAgentId: resolvedTier?.snapshot.superAgentId ?? null,
   };
 }

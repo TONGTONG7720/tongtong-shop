@@ -4,8 +4,18 @@ import * as React from "react";
 import { usePathname } from "@/i18n/navigation";
 import { Navbar } from "@/components/navbar";
 import { Footer } from "@/components/footer";
+import { VipBadge } from "@/components/vip-badge";
+import { Store } from "lucide-react";
 
 const STANDALONE_AUTH_PATHS = new Set(["/login", "/register", "/forgot-password"]);
+
+export interface WhiteLabelBannerInfo {
+  shopName: string;
+  announcement: string;
+  agentVipLevel: number;
+  agentRole: "AGENT" | "SUPER_AGENT";
+  wechatId?: string;
+}
 
 export function StorefrontChrome({
   siteName,
@@ -14,6 +24,7 @@ export function StorefrontChrome({
   logoUrl,
   disclaimer,
   user,
+  whiteLabelBanner = null,
   children,
 }: {
   siteName: string;
@@ -25,8 +36,10 @@ export function StorefrontChrome({
     id: string;
     email: string;
     nickname: string | null;
-    role: "USER" | "STAFF" | "ADMIN";
+    role: "USER" | "AGENT" | "SUPER_AGENT" | "STAFF" | "ADMIN";
+    vipLevel?: number;
   } | null;
+  whiteLabelBanner?: WhiteLabelBannerInfo | null;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -62,6 +75,33 @@ export function StorefrontChrome({
         logoUrl={logoUrl}
         user={user}
       />
+      {whiteLabelBanner && (
+        <div className="mx-auto mt-2.5 w-full max-w-6xl px-3 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-black/[0.08] bg-white/85 px-4 py-2 text-xs shadow-xs backdrop-blur-xl dark:border-white/10 dark:bg-[#10121a]/85">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 font-bold text-[#09090b] dark:text-white">
+                <Store className="h-3.5 w-3.5 text-[#D97757]" />
+                {whiteLabelBanner.shopName}
+              </span>
+              <VipBadge
+                level={whiteLabelBanner.agentVipLevel}
+                size="xs"
+                showTitle
+              />
+              {whiteLabelBanner.announcement && (
+                <span className="truncate text-zinc-600 dark:text-zinc-300">
+                  {whiteLabelBanner.announcement}
+                </span>
+              )}
+            </div>
+            {whiteLabelBanner.wechatId && (
+              <span className="font-mono text-[11px] font-semibold text-zinc-600 dark:text-zinc-300">
+                专属客服微信: {whiteLabelBanner.wechatId}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
       <main className="flex-1">{children}</main>
       <Footer siteName={siteTitle} logoUrl={logoUrl} disclaimer={disclaimer} />
     </>

@@ -24,6 +24,7 @@ export default async function UserLayout({ children }: { children: React.ReactNo
           nickname: user.nickname,
           email: user.email,
           role: user.role,
+          vipLevel: user.vipLevel,
           affCode: user.affCode,
           commissionBalance: user.commissionBalance.toFixed(2),
         }}

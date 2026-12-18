@@ -316,8 +316,8 @@ describe("Integration tests against ai_shop_test", () => {
     });
     await refundOrder({ orderId: order.id, adminUserId: admin.id, note: "test refund" });
 
-    const commAfterRefund = await prisma.commission.findUniqueOrThrow({
-      where: { orderId: order.id },
+    const commAfterRefund = await prisma.commission.findFirstOrThrow({
+      where: { orderId: order.id, agentId },
     });
     expect(commAfterRefund.status).toBe("CANCELLED");
 

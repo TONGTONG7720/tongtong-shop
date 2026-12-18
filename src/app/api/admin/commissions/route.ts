@@ -10,8 +10,8 @@ export async function GET() {
       orderBy: { createdAt: "desc" },
       take: 200,
       include: {
-        agent: { select: { email: true, affCode: true } },
-        order: { select: { orderNo: true, totalAmount: true, status: true } },
+        agent: { select: { email: true, affCode: true, role: true, vipLevel: true } },
+        order: { select: { orderNo: true, totalAmount: true, status: true, orderPricingMode: true } },
       },
     });
     return NextResponse.json({ items });

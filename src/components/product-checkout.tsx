@@ -47,6 +47,7 @@ export function ProductCheckout({
   usdtRate = 7.2,
   mockPayAvailable,
   renewSeatId,
+  isWholesaleMode = false,
 }: {
   product: {
     id: string;
@@ -67,6 +68,7 @@ export function ProductCheckout({
   usdtRate?: number;
   mockPayAvailable: boolean;
   renewSeatId?: string | null;
+  isWholesaleMode?: boolean;
 }) {
   const t = useTranslations("product");
   const locale = useLocale();
@@ -248,6 +250,14 @@ export function ProductCheckout({
           SSL SECURED
         </span>
       </div>
+
+      {isWholesaleMode && (
+        <div className="mb-5 rounded-2xl border border-amber-500/35 bg-amber-500/[0.08] px-4 py-3 text-xs font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-200">
+          {isEn
+            ? "Agent Wholesale Tier Pricing Active (Coupons disabled on wholesale orders)"
+            : "当前正按您的代理专属拿货价结算（批发订单不支持叠加优惠码）"}
+        </div>
+      )}
 
       {renewSeatId && (
         <div className="mb-5 rounded-2xl border border-black/15 bg-[#f4f2ec] px-4 py-3 text-xs font-semibold text-[#09090b] dark:border-white/15 dark:bg-white/[0.06] dark:text-white">
@@ -497,41 +507,43 @@ export function ProductCheckout({
         )}
 
         {/* Coupon Bar with One-Click Quick Apply Hint */}
-        <div className="space-y-2 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
-          <div className="flex gap-2">
-            <div className="group relative flex min-w-0 flex-1 items-center">
-              <Tag className="pointer-events-none absolute left-3.5 h-4 w-4 text-zinc-400 transition-colors group-focus-within:text-[#09090b] dark:group-focus-within:text-white" />
-              <input
-                type="text"
-                placeholder={t("couponPlaceholder")}
-                value={couponCode}
-                onChange={(e) => setCouponCode(e.target.value)}
-                className="h-11 w-full min-w-0 rounded-xl border border-black/[0.1] bg-[#faf9f6] pl-10 pr-3.5 font-mono text-xs text-[#09090b] placeholder:font-sans placeholder:text-zinc-400 outline-none transition-all focus:border-[#09090b] focus:bg-white focus:ring-4 focus:ring-black/[0.05] dark:border-white/12 dark:bg-white/[0.04] dark:text-white dark:focus:border-white/40"
-              />
+        {!isWholesaleMode && (
+          <div className="space-y-2 border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
+            <div className="flex gap-2">
+              <div className="group relative flex min-w-0 flex-1 items-center">
+                <Tag className="pointer-events-none absolute left-3.5 h-4 w-4 text-zinc-400 transition-colors group-focus-within:text-[#09090b] dark:group-focus-within:text-white" />
+                <input
+                  type="text"
+                  placeholder={t("couponPlaceholder")}
+                  value={couponCode}
+                  onChange={(e) => setCouponCode(e.target.value)}
+                  className="h-11 w-full min-w-0 rounded-xl border border-black/[0.1] bg-[#faf9f6] pl-10 pr-3.5 font-mono text-xs text-[#09090b] placeholder:font-sans placeholder:text-zinc-400 outline-none transition-all focus:border-[#09090b] focus:bg-white focus:ring-4 focus:ring-black/[0.05] dark:border-white/12 dark:bg-white/[0.04] dark:text-white dark:focus:border-white/40"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => handleApplyCoupon()}
+                className="h-11 shrink-0 rounded-xl border border-black/[0.12] bg-white px-4 sm:px-5 text-xs font-bold text-[#09090b] transition-all hover:border-[#09090b] hover:bg-[#09090b] hover:text-white cursor-pointer dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white dark:hover:text-[#09090b]"
+              >
+                {t("applyCoupon")}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => handleApplyCoupon()}
-              className="h-11 shrink-0 rounded-xl border border-black/[0.12] bg-white px-4 sm:px-5 text-xs font-bold text-[#09090b] transition-all hover:border-[#09090b] hover:bg-[#09090b] hover:text-white cursor-pointer dark:border-white/15 dark:bg-white/[0.06] dark:text-white dark:hover:bg-white dark:hover:text-[#09090b]"
-            >
-              {t("applyCoupon")}
-            </button>
+            {!appliedCoupon && (
+              <button
+                type="button"
+                onClick={() => handleApplyCoupon("WELCOME10")}
+                className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500 transition-colors hover:text-[#09090b] cursor-pointer dark:text-zinc-400 dark:hover:text-white"
+              >
+                <span className="rounded bg-[#f3f1ec] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#09090b] dark:bg-white/10 dark:text-zinc-100">
+                  WELCOME10
+                </span>
+                <span>
+                  {isEn ? "Tap to apply 10% welcome discount" : "点此一键使用新客 9 折优惠码"}
+                </span>
+              </button>
+            )}
           </div>
-          {!appliedCoupon && (
-            <button
-              type="button"
-              onClick={() => handleApplyCoupon("WELCOME10")}
-              className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500 transition-colors hover:text-[#09090b] cursor-pointer dark:text-zinc-400 dark:hover:text-white"
-            >
-              <span className="rounded bg-[#f3f1ec] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#09090b] dark:bg-white/10 dark:text-zinc-100">
-                WELCOME10
-              </span>
-              <span>
-                {isEn ? "Tap to apply 10% welcome discount" : "点此一键使用新客 9 折优惠码"}
-              </span>
-            </button>
-          )}
-        </div>
+        )}
 
         {/* Monochrome Payment Channel Selector */}
         <div className="space-y-2.5">

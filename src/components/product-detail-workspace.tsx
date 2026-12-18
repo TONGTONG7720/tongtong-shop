@@ -19,6 +19,7 @@ export function ProductDetailWorkspace({
   usdtRate,
   mockPayAvailable,
   renewSeatId,
+  isWholesaleMode = false,
 }: {
   locale: string;
   product: {
@@ -44,6 +45,7 @@ export function ProductDetailWorkspace({
   usdtRate: number;
   mockPayAvailable: boolean;
   renewSeatId?: string | null;
+  isWholesaleMode?: boolean;
 }) {
   const [selectedSkuId, setSelectedSkuId] = React.useState(
     () => skus.find((s) => s.stockCount === null || s.stockCount > 0)?.id ?? skus[0]?.id ?? ""
@@ -104,6 +106,7 @@ export function ProductDetailWorkspace({
           usdtRate={usdtRate}
           mockPayAvailable={mockPayAvailable}
           renewSeatId={renewSeatId}
+          isWholesaleMode={isWholesaleMode}
         />
       </div>
     </div>

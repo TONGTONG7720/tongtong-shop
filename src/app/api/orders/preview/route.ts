@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { z } from "zod";
 import { getClientIp, handleApiError } from "@/lib/request";
-import { getCurrentUser } from "@/server/auth";
+import { AFF_COOKIE_NAME, getCurrentUser } from "@/server/auth";
 import { calculateOrderPricing } from "@/server/pricing";
 import { checkRateLimit } from "@/server/ratelimit";
 
@@ -21,12 +22,15 @@ export async function POST(req: NextRequest) {
 
     const body = schema.parse(await req.json());
     const user = await getCurrentUser();
+    const cookieStore = await cookies();
+    const affCookieCode = cookieStore.get(AFF_COOKIE_NAME)?.value ?? null;
     const res = await calculateOrderPricing({
       skuId: body.skuId,
       quantity: body.quantity,
       couponCode: body.couponCode,
       userId: user?.id ?? null,
       guestEmail: body.guestEmail,
+      affCookieCode,
     });
 
     return NextResponse.json({
@@ -34,6 +38,7 @@ export async function POST(req: NextRequest) {
       subtotal: res.subtotal.toFixed(2),
       discountAmount: res.discountAmount.toFixed(2),
       totalAmount: res.totalAmount.toFixed(2),
+      pricingMode: res.pricingMode,
     });
   } catch (err) {
     return handleApiError(err);

@@ -1,9 +1,11 @@
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 import { getTranslations } from "next-intl/server";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { normalizeProductSlug } from "@/lib/utils";
-import { getCurrentUser } from "@/server/auth";
+import { AFF_COOKIE_NAME, getCurrentUser } from "@/server/auth";
+import { resolveBatchSkuPricing, resolveStorefrontContext } from "@/server/agent-pricing";
 import { getAvailableCryptoChannels } from "@/server/payments/crypto";
 import { getAvailableQrChannels } from "@/server/payments/qrpay";
 import { getSetting, isMockPayAvailable } from "@/server/settings";
@@ -33,6 +35,9 @@ export default async function ProductDetailPage({
     }
   })();
   const normalizedSlug = normalizeProductSlug(rawSlug);
+
+  const cookieStore = await cookies();
+  const affCookieCode = cookieStore.get(AFF_COOKIE_NAME)?.value;
 
   const [product, user, qrPay, mockPay, cryptoPay, pricing] = await Promise.all([
     prisma.product.findFirst({
@@ -81,29 +86,49 @@ export default async function ProductDetailPage({
     0
   );
 
-  const skus = product.skus.map((s) => ({
-    id: s.id,
-    name: s.name,
-    nameEn: s.nameEn,
-    price: s.price.toFixed(2),
-    originalPrice: s.originalPrice ? s.originalPrice.toFixed(2) : null,
-    durationDays: s.durationDays,
-    newapiQuota: s.newapiQuota,
-    minQty: s.minQty,
-    maxQty: s.maxQty,
-    stockCount:
-      product.deliveryType === "CARD"
-        ? s._count.cardKeys +
-          s.supplierMaps.reduce((sum, m) => sum + (m.cachedStock ?? 50), 0)
-        : product.deliveryType === "SHARED"
-          ? sharedAvailable
-          : product.deliveryType === "MANUAL"
-            ? computeEffectiveManualSkuStock(
-                resolveSkuSource(product.supplierConfig, s.id),
-                pricing.autoSyncSkuStock
-              )
-            : null,
-  }));
+  const storefrontCtx = await resolveStorefrontContext({ user, affCookieCode });
+  const resolvedPriceMap = await resolveBatchSkuPricing(
+    product.skus.map((s) => ({
+      id: s.id,
+      price: s.price,
+      originalPrice: s.originalPrice,
+      product: { supplierConfig: product.supplierConfig },
+    })),
+    storefrontCtx
+  );
+
+  const skus = product.skus.map((s) => {
+    const resolved = resolvedPriceMap.get(s.id);
+    const effPrice = resolved ? resolved.displayPrice : Number(s.price);
+    const effOrig = resolved
+      ? resolved.originalPrice
+      : s.originalPrice
+        ? Number(s.originalPrice)
+        : null;
+    return {
+      id: s.id,
+      name: s.name,
+      nameEn: s.nameEn,
+      price: effPrice.toFixed(2),
+      originalPrice: effOrig ? effOrig.toFixed(2) : null,
+      durationDays: s.durationDays,
+      newapiQuota: s.newapiQuota,
+      minQty: s.minQty,
+      maxQty: s.maxQty,
+      stockCount:
+        product.deliveryType === "CARD"
+          ? s._count.cardKeys +
+            s.supplierMaps.reduce((sum, m) => sum + (m.cachedStock ?? 50), 0)
+          : product.deliveryType === "SHARED"
+            ? sharedAvailable
+            : product.deliveryType === "MANUAL"
+              ? computeEffectiveManualSkuStock(
+                  resolveSkuSource(product.supplierConfig, s.id),
+                  pricing.autoSyncSkuStock
+                )
+              : null,
+    };
+  });
 
   const formFields = Array.isArray(product.formFields)
     ? (product.formFields as unknown as ProductFormField[])
@@ -170,6 +195,7 @@ export default async function ProductDetailPage({
         usdtRate={cryptoPay.usdtRate}
         mockPayAvailable={isMockPayAvailable(mockPay)}
         renewSeatId={renewSeatId}
+        isWholesaleMode={storefrontCtx.mode === "AGENT_SELF"}
       />
     </div>
   );

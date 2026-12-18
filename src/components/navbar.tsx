@@ -21,15 +21,18 @@ import {
   HelpCircle,
   MessageSquare,
   MonitorSmartphone,
+  Briefcase,
 } from "lucide-react";
 import { Link, usePathname, useRouter } from "@/i18n/navigation";
 import { Button } from "@/components/ui/primitives";
+import { VipBadge } from "@/components/vip-badge";
 
 export interface NavUser {
   id: string;
   email: string;
   nickname: string | null;
-  role: "USER" | "STAFF" | "ADMIN";
+  role: "USER" | "AGENT" | "SUPER_AGENT" | "STAFF" | "ADMIN";
+  vipLevel?: number;
 }
 
 export function Navbar({
@@ -230,6 +233,15 @@ export function Navbar({
                     </Button>
                   </NextLink>
                 )}
+                {(user.role === "AGENT" || user.role === "SUPER_AGENT") && (
+                  <NextLink href="/agent">
+                    <Button variant="secondary" size="sm" className="rounded-full gap-1.5">
+                      <Briefcase className="h-3.5 w-3.5" />
+                      <span>{locale === "en" ? "Agent Portal" : "代理工作台"}</span>
+                      <VipBadge level={user.vipLevel ?? 1} size="xs" />
+                    </Button>
+                  </NextLink>
+                )}
                 <Link href="/user">
                   <Button variant="outline" size="sm" className="rounded-full">
                     <UserIcon className="h-3.5 w-3.5" />
@@ -317,6 +329,14 @@ export function Navbar({
                   <NextLink href={user.role === "STAFF" ? "/admin/orders" : "/admin"} onClick={() => setMobileOpen(false)}>
                     <Button size="sm" variant="secondary" className="rounded-full">
                       {t("admin")}
+                    </Button>
+                  </NextLink>
+                )}
+                {(user.role === "AGENT" || user.role === "SUPER_AGENT") && (
+                  <NextLink href="/agent" onClick={() => setMobileOpen(false)}>
+                    <Button size="sm" variant="secondary" className="rounded-full gap-1.5">
+                      <span>{locale === "en" ? "Agent Portal" : "代理工作台"}</span>
+                      <VipBadge level={user.vipLevel ?? 1} size="xs" />
                     </Button>
                   </NextLink>
                 )}

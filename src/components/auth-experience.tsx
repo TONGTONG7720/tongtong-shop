@@ -96,6 +96,8 @@ export function AuthExperience({
   captchaEnabled = true,
   turnstileEnabled = false,
   turnstileSiteKey = "",
+  agentInviteCode,
+  agentInviteMentor,
 }: {
   initialMode?: AuthMode;
   siteName?: string;
@@ -103,6 +105,8 @@ export function AuthExperience({
   captchaEnabled?: boolean;
   turnstileEnabled?: boolean;
   turnstileSiteKey?: string;
+  agentInviteCode?: string;
+  agentInviteMentor?: string;
 }) {
   const router = useRouter();
   const nextRouter = useNextRouter();
@@ -305,6 +309,9 @@ export function AuthExperience({
         if (data.user?.role === "ADMIN" || data.user?.role === "STAFF") {
           nextRouter.push(data.user.role === "STAFF" ? "/admin/orders" : "/admin");
           nextRouter.refresh();
+        } else if (data.user?.role === "AGENT" || data.user?.role === "SUPER_AGENT") {
+          nextRouter.push("/agent");
+          nextRouter.refresh();
         } else {
           router.push("/user");
           router.refresh();
@@ -316,15 +323,26 @@ export function AuthExperience({
         const res = await fetch("/api/auth/register", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email, nickname, code, password }),
+          body: JSON.stringify({
+            email,
+            nickname,
+            code,
+            password,
+            agentInviteCode: agentInviteCode || undefined,
+          }),
         });
         const data = await res.json();
         if (!res.ok) {
           setError(data.error || (isEn ? "Registration failed" : "注册失败，请检查验证码"));
           return;
         }
-        router.push("/user");
-        router.refresh();
+        if (data.user?.role === "AGENT" || data.user?.role === "SUPER_AGENT") {
+          nextRouter.push("/agent");
+          nextRouter.refresh();
+        } else {
+          router.push("/user");
+          router.refresh();
+        }
         return;
       }
 
@@ -768,6 +786,13 @@ export function AuthExperience({
                   transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                 >
                   {/* Heading & Dynamic Context Copy */}
+                  {mode === "register" && agentInviteMentor && (
+                    <div className="mb-4 rounded-2xl border border-amber-500/35 bg-amber-500/[0.08] px-3.5 py-2.5 text-xs font-semibold text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-200">
+                      {isEn
+                        ? `Invited to join ${agentInviteMentor}'s agent team`
+                        : `您正受邀加入「${agentInviteMentor}」超级代理团队 · 注册后自动开通子代理工作台`}
+                    </div>
+                  )}
                   <div className="mb-6 space-y-1.5">
                     <h2 className="text-2xl font-extrabold tracking-tight text-[#09090b] dark:text-white">
                       {mode === "login"

@@ -6,10 +6,11 @@ import { requireRole } from "@/server/auth";
 import { writeAdminLog } from "@/server/admin-log";
 
 const schema = z.object({
-  role: z.enum(["USER", "STAFF", "ADMIN"]).optional(),
+  role: z.enum(["USER", "AGENT", "SUPER_AGENT", "STAFF", "ADMIN"]).optional(),
   status: z.enum(["ACTIVE", "BANNED"]).optional(),
   customCommissionRate: z.union([z.string(), z.number()]).optional().nullable(),
   referrerId: z.string().optional().nullable(),
+  parentAgentId: z.string().optional().nullable(),
 });
 
 export async function PATCH(
@@ -24,9 +25,17 @@ export async function PATCH(
     if (body.referrerId === id) {
       return NextResponse.json({ error: "不能将自己设为邀请人" }, { status: 400 });
     }
+    if (body.parentAgentId === id) {
+      return NextResponse.json({ error: "不能将自己设为上级超代" }, { status: 400 });
+    }
 
     const data: Record<string, unknown> = {};
-    if (body.role !== undefined) data.role = body.role;
+    if (body.role !== undefined) {
+      data.role = body.role;
+      if (body.role !== "AGENT") {
+        data.parentAgentId = null;
+      }
+    }
     if (body.status !== undefined) data.status = body.status;
     if ("customCommissionRate" in body) {
       data.customCommissionRate =
@@ -38,6 +47,20 @@ export async function PATCH(
     }
     if ("referrerId" in body) {
       data.referrerId = body.referrerId || null;
+    }
+    if ("parentAgentId" in body && data.role !== "SUPER_AGENT") {
+      if (body.parentAgentId) {
+        const parent = await prisma.user.findUnique({
+          where: { id: body.parentAgentId },
+          select: { role: true },
+        });
+        if (!parent || parent.role !== "SUPER_AGENT") {
+          return NextResponse.json({ error: "指定的上级必须是超级代理" }, { status: 400 });
+        }
+        data.parentAgentId = body.parentAgentId;
+      } else {
+        data.parentAgentId = null;
+      }
     }
 
     const item = await prisma.user.update({

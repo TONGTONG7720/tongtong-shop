@@ -3,14 +3,17 @@
 import * as React from "react";
 import { Coins, Download, Search } from "lucide-react";
 import { Badge, Button, Card } from "@/components/ui/primitives";
+import { VipBadge } from "@/components/vip-badge";
 
 interface CommissionItem {
   id: string;
   rate: string;
   amount: string;
+  tier?: string;
+  note?: string | null;
   status: "FROZEN" | "AVAILABLE" | "CANCELLED";
   unfreezeAt: string;
-  agent: { email: string; affCode: string };
+  agent: { email: string; affCode: string; role?: string; vipLevel?: number };
   order: { orderNo: string; totalAmount: string };
 }
 
@@ -185,8 +188,21 @@ export default function AdminCommissionsPage() {
                       {c.order.orderNo}
                     </td>
                     <td className="px-4 py-3.5">
-                      <p className="font-medium">{c.agent.email}</p>
-                      <p className="font-mono text-[10px] text-zinc-400">{c.agent.affCode}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-medium">{c.agent.email}</p>
+                        {(c.agent.role === "AGENT" || c.agent.role === "SUPER_AGENT") && (
+                          <VipBadge level={c.agent.vipLevel ?? 1} size="xs" />
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[10px] text-zinc-400">{c.agent.affCode}</span>
+                        {c.tier && (
+                          <Badge variant={c.tier === "TEAM_SPREAD" ? "orange" : "outline"}>
+                            {c.tier === "TEAM_SPREAD" ? "团队差价" : "直推返佣"}
+                          </Badge>
+                        )}
+                      </div>
+                      {c.note && <p className="mt-0.5 text-[10px] text-zinc-400">{c.note}</p>}
                     </td>
                     <td className="px-4 py-3.5 font-mono">¥{Number(c.order.totalAmount).toFixed(2)}</td>
                     <td className="px-4 py-3.5 font-mono font-semibold">
